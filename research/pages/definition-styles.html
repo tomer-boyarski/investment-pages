@@ -1,0 +1,124 @@
+<title>Definition Styles</title>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],output:'mathml'})"></script>
+<style>
+/* Mock-up, November 5th, 2026: the valuation's 1.2 DRAM, 1.4 SKH and 1.7 Sales as
+   definition environments in five styles, beside the current equation form. Each
+   style is drawn here as the named LaTeX package draws it in the PDF. */
+:root { --bg:#fbfaf7; --fg:#1f2328; --muted:#5b6470; --rule:#dcd8cf; --accent:#2f5d8a; --shade:#f0f2f5; --box:#f4f7fb; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg:#16191d; --fg:#e6e3dc; --muted:#9aa3ad; --rule:#2e343b; --accent:#8fb6dc; --shade:#1f242a; --box:#1b2229; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#16191d; --fg:#e6e3dc; --muted:#9aa3ad; --rule:#2e343b; --accent:#8fb6dc; --shade:#1f242a; --box:#1b2229; color-scheme:dark }
+body { background:var(--bg); color:var(--fg); font-family:"Latin Modern Roman","Computer Modern Serif",Georgia,serif; font-size:17px; line-height:1.55; margin:0 }
+main { max-width:44rem; margin:0 auto; padding:2rem 16px 3rem }
+h1 { font-family:system-ui,sans-serif; font-size:1.6rem; margin:0 0 .3rem }
+.lede { font-family:system-ui,sans-serif; color:var(--muted); font-size:.9rem; margin:0 0 1.5rem }
+details { border-top:1px solid var(--rule); padding:.7rem 0 .4rem }
+summary { cursor:pointer; list-style-position:outside } summary h2 { display:inline; }
+h2 { font-family:system-ui,sans-serif; font-size:1.05rem; margin:0 }
+.pkg { margin-top:.5rem !important }
+.pkg { font-family:system-ui,sans-serif; color:var(--muted); font-size:.82rem; margin:0 0 .8rem }
+.eq { display:flex; align-items:center; margin:.6rem 0 }
+.eq .b { flex:1; text-align:center } .eq .n { width:3.2rem; text-align:right }
+.df { margin:.7rem 0 }
+.A b { font-weight:700 }
+.B .h { font-weight:700; display:block } .B .h span { margin-left:1em }
+.C { display:flex; gap:1rem; align-items:flex-end } .C .t { flex:1 } .C .n { white-space:nowrap }
+.D { border:1px solid var(--accent); border-radius:3px; overflow:hidden }
+.D .h { background:var(--accent); color:var(--bg); font-weight:700; padding:.2rem .6rem; font-family:system-ui,sans-serif; font-size:.95rem }
+.D .t { background:var(--box); padding:.45rem .6rem }
+.F { display:flex; flex-wrap:wrap; column-gap:1em } .F .h { font-weight:700; white-space:nowrap } .F .t { flex:0 1 auto; min-width:0 }
+.G { display:flex; flex-wrap:wrap; column-gap:1em } .G .h { font-weight:700; white-space:nowrap } .G .h span { margin-left:1em }
+.G .row { flex:1 1 auto; min-width:0; display:flex; gap:1.2em; align-items:flex-end } .G .row .t { flex:0 1 auto } .G .sym { white-space:nowrap; margin-left:auto }
+.H { display:flex; flex-wrap:wrap; column-gap:1em } .H .h { font-weight:700; white-space:nowrap } .H .h span { margin-left:1em } .H .row { flex:0 1 auto; min-width:0 } .H .sym { white-space:nowrap; margin-left:1.2em }
+.E { border-left:3px solid var(--accent); background:var(--shade); padding:.4rem .7rem .5rem }
+.E .h { font-weight:700; display:block } .E .h .sc { font-variant:small-caps; margin-left:1em }
+</style>
+<main>
+<h1>Definition styles</h1>
+<p class="lede">A mock-up from November 5th, 2026. It shows 1.2 (DRAM), 1.4 (SKH) and 1.7 (Sales) from the SK hynix valuation in each style. Each option opens on a click. Every style keeps the equation's number, so 1.2 stays 1.2. No title is in parentheses.</p>
+
+<details><summary><h2>Today: equations</h2></summary><p class="pkg">amsmath, as the document is today</p>
+<div class="eq"><div class="b">$$\begin{gathered}\text{DRAM} \triangleq \text{dynamic random-access memory, the working}\\ \text{memory of a computer, high-bandwidth memory}\\ \text{(HBM, DRAM chips stacked in one package) included}\end{gathered}$$</div><div class="n">(1.2)</div></div>
+<div class="eq"><div class="b">$$\begin{gathered}\text{SKH} \triangleq \text{SK hynix, a maker of DRAM and NAND; its sums}\\ \text{in trillion won, unless a currency is marked}\end{gathered}$$</div><div class="n">(1.4)</div></div>
+<div class="eq"><div class="b">$$\begin{gathered}S \triangleq \textstyle\sum \text{amounts invoiced to customers in a period:}\\ \text{the \textbf{\textit{sales}} (\emph{revenue}, \emph{the top line}) of a company}\end{gathered}$$</div><div class="n">(1.7)</div></div></details>
+
+<details><summary><h2>1. One line</h2></summary><p class="pkg">amsthm, a theorem style of its own (the note printed without parentheses)</p>
+<p class="df A"><b>Definition 1.2 DRAM.</b> Dynamic random-access memory, the working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</p>
+<p class="df A"><b>Definition 1.4 SKH.</b> SK hynix, a maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</p>
+<p class="df A"><b>Definition 1.7 Sales.</b> \(S \triangleq \textstyle\sum\) amounts invoiced to customers in a period: the <b><i>sales</i></b> (<i>revenue</i>, <i>the top line</i>) of a company.</p></details>
+
+<details><summary><h2>2. Number and title above</h2></summary><p class="pkg">amsthm, the head on its own line, without the word "Definition"</p>
+<p class="df B"><span class="h">1.2<span>DRAM</span></span>Dynamic random-access memory, the working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</p>
+<p class="df B"><span class="h">1.4<span>SKH</span></span>SK hynix, a maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</p>
+<p class="df B"><span class="h">1.7<span>Sales</span></span>\(S \triangleq \textstyle\sum\) amounts invoiced to customers in a period: the <b><i>sales</i></b> (<i>revenue</i>, <i>the top line</i>) of a company.</p></details>
+
+<details><summary><h2>3. The word "Definition", the symbol in the head</h2></summary><p class="pkg">amsthm, the head on its own line; a definition of a symbol names the symbol after its title (his choices, November 5th, 2026)</p>
+<p class="df B"><span class="h">Definition 1.2<span>DRAM</span></span>Dynamic random-access memory, the working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</p>
+<p class="df B"><span class="h">Definition 1.4<span>SKH</span></span>SK hynix, a maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</p>
+<p class="df B"><span class="h">Definition 1.7<span>Sales \(S\)</span></span>The sum of amounts invoiced to customers in a period: the <b><i>sales</i></b> (<i>revenue</i>, <i>the top line</i>) of a company.</p>
+<p class="df B"><span class="h">Definition 1.19<span>Non-operating income \(I^{\text{no}}\)</span></span>The income from outside making and selling: its <b><i>non-operating</i></b> income.</p></details>
+
+<details><summary><h2>4. The head, then the symbol defined by its name</h2></summary><p class="pkg">amsthm, the head "Definition 1.19" on its own line, then "symbol ≜ name", then the text (his proposal, November 5th, 2026)</p>
+<p class="df B"><span class="h">Definition 1.2</span>DRAM \(\triangleq\) <i>dynamic random-access memory</i><br>The working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</p>
+<p class="df B"><span class="h">Definition 1.4</span>SKH \(\triangleq\) <i>SK hynix</i><br>A maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</p>
+<p class="df B"><span class="h">Definition 1.7</span>\(S \triangleq\) <b><i>Sales</i></b><br>The sum of amounts invoiced to customers in a period (<i>revenue</i>, <i>the top line</i>).</p>
+<p class="df B"><span class="h">Definition 1.19</span>\(I^{\text{no}} \triangleq\) <b><i>Non-operating</i></b> income<br>The income from outside making and selling.</p></details>
+
+<details><summary><h2>5. The name and the symbol in the head</h2></summary><p class="pkg">amsthm, the head "Definition 1.19 Name ≜ symbol" on its own line, then the text (his proposal, November 5th, 2026; his ":=" drawn as ≜, the document's sign)</p>
+<p class="df B"><span class="h">Definition 1.2<span>Dynamic random-access memory \(\triangleq\) DRAM</span></span>The working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</p>
+<p class="df B"><span class="h">Definition 1.4<span>SK hynix \(\triangleq\) SKH</span></span>A maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</p>
+<p class="df B"><span class="h">Definition 1.7<span><i>Sales</i> \(\triangleq S\)</span></span>The sum of amounts invoiced to customers in a period (<i>revenue</i>, <i>the top line</i>).</p>
+<p class="df B"><span class="h">Definition 1.19<span><i>Non-operating</i> income \(\triangleq I^{\text{no}}\)</span></span>The income from outside making and selling.</p></details>
+
+<details><summary><h2>6. By length: one line when it fits, the head above when it does not</h2></summary><p class="pkg">his proposal, November 5th, 2026: the text runs on beside the head when the two fit on one line, and drops below it when they do not. Decided by the width of the screen, so on a computer 1.8 to 1.11 stand on one line and on a phone held upright they drop below their heads. In the PDF, LaTeX measures the same against the line width.</p>
+<div class="df F"><span class="h">Definition 1.7</span><span class="t">\(S \triangleq\) <b><i>Sales</i></b>: the sum of amounts invoiced to customers in a period (<i>revenue</i>, <i>the top line</i>).</span></div>
+<div class="df F"><span class="h">Definition 1.8</span><span class="t">\(S^{\text{₩}} \triangleq\) the sales in trillion won.</span></div>
+<div class="df F"><span class="h">Definition 1.9</span><span class="t">\(S^{\$} \triangleq\) the sales in billion dollars.</span></div>
+<div class="df F"><span class="h">Definition 1.10</span><span class="t">\(S_y \triangleq\) the sales in the year \(y\).</span></div>
+<div class="df F"><span class="h">Definition 1.11</span><span class="t">\(S_q \triangleq\) the sales in the quarter \(q\).</span></div>
+<div class="df F"><span class="h">Definition 1.19</span><span class="t">\(I^{\text{no}} \triangleq\) <b><i>Non-operating</i></b> income: the income from outside making and selling.</span></div></details>
+
+
+<details><summary><h2>7. Number on the right, as an equation's</h2></summary><p class="pkg">no package: a small environment of our own</p>
+<div class="df C"><div class="t"><b>DRAM.</b> Dynamic random-access memory, the working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</div><div class="n">(1.2)</div></div>
+<div class="df C"><div class="t"><b>SKH.</b> SK hynix, a maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</div><div class="n">(1.4)</div></div>
+<div class="df C"><div class="t"><b>Sales.</b> \(S \triangleq \textstyle\sum\) amounts invoiced to customers in a period: the <b><i>sales</i></b> (<i>revenue</i>, <i>the top line</i>) of a company.</div><div class="n">(1.7)</div></div></details>
+
+<details><summary><h2>8. A box with a title bar</h2></summary><p class="pkg">tcolorbox (its theorem library, delimiters off)</p>
+<div class="df D"><div class="h">Definition 1.2 DRAM</div><div class="t">Dynamic random-access memory, the working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</div></div>
+<div class="df D"><div class="h">Definition 1.4 SKH</div><div class="t">SK hynix, a maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</div></div>
+<div class="df D"><div class="h">Definition 1.7 Sales</div><div class="t">\(S \triangleq \textstyle\sum\) amounts invoiced to customers in a period: the <b><i>sales</i></b> (<i>revenue</i>, <i>the top line</i>) of a company.</div></div></details>
+
+<details><summary><h2>9. A bar on the left</h2></summary><p class="pkg">amsthm inside mdframed, the title in small capitals</p>
+<div class="df E"><span class="h">Definition 1.2<span class="sc">DRAM</span></span>Dynamic random-access memory, the working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</div>
+<div class="df E"><span class="h">Definition 1.4<span class="sc">SKH</span></span>SK hynix, a maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</div>
+<div class="df E"><span class="h">Definition 1.7<span class="sc">Sales</span></span>\(S \triangleq \textstyle\sum\) amounts invoiced to customers in a period: the <b><i>sales</i></b> (<i>revenue</i>, <i>the top line</i>) of a company.</div></details>
+<details><summary><h2>10. The symbol at the end, an equation only where there is mathematics</h2></summary><p class="pkg">his proposal, November 5th, 2026: one line when it fits; a definition whose right side holds no mathematics has no equation, and its symbol stands at the end; a definition with one equation leaves it unnumbered</p>
+<div class="df G"><span class="h">Definition 1.2<span>Dynamic random-access memory</span></span><span class="row"><span class="t">The working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.</span><span class="sym">DRAM</span></span></div>
+<div class="df G"><span class="h">Definition 1.4<span>SK hynix</span></span><span class="row"><span class="t">A maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.</span><span class="sym">SKH</span></span></div>
+<div class="df G"><span class="h">Definition 1.7<span>Sales</span></span><span class="row"><span class="t">The sum of amounts invoiced to customers in a period (<i>revenue</i>, <i>the top line</i>).</span><span class="sym">\(S\)</span></span></div>
+<div class="df G"><span class="h">Definition 1.8</span><span class="row"><span class="t">The sales in trillion won.</span><span class="sym">\(S^{\text{₩}}\)</span></span></div>
+<div class="df G"><span class="h">Definition 1.10</span><span class="row"><span class="t">The sales in the year \(y\).</span><span class="sym">\(S_y\)</span></span></div>
+<div class="df G"><span class="h">Definition 1.19<span>Non-operating income</span></span><span class="row"><span class="t">The income from outside making and selling.</span><span class="sym">\(I^{\text{no}}\)</span></span></div>
+<div class="df G"><span class="h">Definition 1.1</span><span class="row"><span class="t">\(\text{equity} \triangleq \text{assets} - \text{liabilities}\)</span></span></div>
+<div class="df B"><span class="h">Definition 3.22<span>Quantity index</span></span>SK hynix's gigabytes sold in 2027 over October to December 2026, DRAM and NAND weighted by their sales:
+$$\hat{Q} \triangleq w^{\text{DRAM}}\,\frac{\hat{B}^{\text{DRAM}}_{2027}}{\hat{B}^{\text{DRAM}}_{2026\text{Q}4}} + w^{\text{NAND}}\,\frac{\hat{B}^{\text{NAND}}_{2027}}{\hat{B}^{\text{NAND}}_{2026\text{Q}4}} \approx 4.08$$</div></details>
+<details><summary><h2>11. As 10, the symbol close after the sentence</h2></summary><p class="pkg">his request, November 5th, 2026: as option 10, the symbol a short space after the end of the sentence instead of at the right margin</p>
+<div class="df H"><span class="h">Definition 1.2<span>Dynamic random-access memory</span></span><span class="row">The working memory of a computer, high-bandwidth memory (HBM, DRAM chips stacked in one package) included.<span class="sym">DRAM</span></span></div>
+<div class="df H"><span class="h">Definition 1.4<span>SK hynix</span></span><span class="row">A maker of DRAM and NAND; its sums in trillion won, unless a currency is marked.<span class="sym">SKH</span></span></div>
+<div class="df H"><span class="h">Definition 1.7<span>Sales</span></span><span class="row">The sum of amounts invoiced to customers in a period (<i>revenue</i>, <i>the top line</i>).<span class="sym">\(S\)</span></span></div>
+<div class="df H"><span class="h">Definition 1.8</span><span class="row">The sales in trillion won.<span class="sym">\(S^{\text{₩}}\)</span></span></div>
+<div class="df H"><span class="h">Definition 1.10</span><span class="row">The sales in the year \(y\).<span class="sym">\(S_y\)</span></span></div>
+<div class="df H"><span class="h">Definition 1.19<span>Non-operating income</span></span><span class="row">The income from outside making and selling.<span class="sym">\(I^{\text{no}}\)</span></span></div>
+<div class="df H"><span class="h">Definition 1.1</span><span class="row">\(\text{equity} \triangleq \text{assets} - \text{liabilities}\)</span></div>
+<div class="df B"><span class="h">Definition 3.22<span>Quantity index</span></span>SK hynix's gigabytes sold in 2027 over October to December 2026, DRAM and NAND weighted by their sales:
+$$\hat{Q} \triangleq w^{\text{DRAM}}\,\frac{\hat{B}^{\text{DRAM}}_{2027}}{\hat{B}^{\text{DRAM}}_{2026\text{Q}4}} + w^{\text{NAND}}\,\frac{\hat{B}^{\text{NAND}}_{2027}}{\hat{B}^{\text{NAND}}_{2026\text{Q}4}} \approx 4.08$$</div></details>
+<details><summary><h2>Examples: a definition with mathematics, beside a result</h2></summary><p class="pkg">In option 4. A definition (≜) carries the number in its head, and its display has none. A result (=) stays a numbered equation.</p>
+<p class="df B"><span class="h">Definition 1.1</span>\(\text{equity} \triangleq \text{assets} - \text{liabilities}\)</p>
+<div class="df B"><span class="h">Definition 3.22</span>The <b><i>quantity</i></b> index: SK hynix's gigabytes sold in 2027 over October to December 2026, DRAM and NAND weighted by their sales:
+$$\hat{Q} \triangleq w^{\text{DRAM}}\,\frac{\hat{B}^{\text{DRAM}}_{2027}}{\hat{B}^{\text{DRAM}}_{2026\text{Q}4}} + w^{\text{NAND}}\,\frac{\hat{B}^{\text{NAND}}_{2027}}{\hat{B}^{\text{NAND}}_{2026\text{Q}4}} \approx 4.08$$</div>
+<p class="df">Then the result that uses it, as today:</p>
+<div class="eq"><div class="b">$$\hat{S}^{\text{₩}}_{2027} = \hat{S}^{\text{₩}}_{2026\text{Q}4}\,\hat{Q}\,\hat{p}$$</div><div class="n">(3.23)</div></div></details>
+</main>

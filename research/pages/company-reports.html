@@ -1,0 +1,82 @@
+<title>Company Reports</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<style>
+/* One reading column, five numbered terms in the order a quarter's reports appear. */
+:root {
+  --bg: #fbfaf7; --fg: #1f2328; --muted: #5b6470; --rule: #dcd8cf; --accent: #2f5d8a; --tag: #eef2f6;
+  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #16191d; --fg: #e6e3dc; --muted: #9aa3ad; --rule: #2e343b; --accent: #8fb6dc; --tag: #222831; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #16191d; --fg: #e6e3dc; --muted: #9aa3ad; --rule: #2e343b; --accent: #8fb6dc; --tag: #222831; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--serif); font-size: 17px; line-height: 1.6; }
+main { max-width: 42rem; margin: 0 auto; padding-block: 2rem 3rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 .4rem; text-wrap: balance; font-weight: 600; }
+.lede { font-family: var(--sans); font-size: .9rem; color: var(--muted); margin: 0 0 2rem; }
+ol.terms { list-style: none; padding: 0; margin: 0; counter-reset: t; display: grid; gap: 1.6rem; }
+ol.terms > li { counter-increment: t; border-top: 1px solid var(--rule); padding-top: 1.2rem; }
+h2 { font-family: var(--sans); font-size: 1.15rem; margin: 0 0 .4rem; display: flex; gap: .6rem; align-items: baseline; }
+h2::before { content: counter(t); color: var(--accent); font-variant-numeric: tabular-nums; }
+li p { margin: 0 0 .6rem; }
+ul.facts { margin: 0; padding-left: 1.1rem; display: grid; gap: .35rem; }
+.k { font-family: var(--sans); font-size: .82rem; font-weight: 600; letter-spacing: .02em; background: var(--tag);
+  padding: .05rem .4rem; border-radius: 3px; white-space: nowrap; }
+.ko { font-family: "Noto Sans KR", var(--sans); }
+footer { margin-top: 2.4rem; font-family: var(--sans); font-size: .8rem; color: var(--muted); }
+</style>
+<main>
+  <h1>Company reports: five terms</h1>
+  <p class="lede">Saved November 5th, 2026, as given in chat that day, to read later. In the order a quarter's reports appear.</p>
+  <ol class="terms">
+    <li>
+      <h2>Results release</h2>
+      <p>The company's first public statement of a quarter's figures: a few lines (sales, operating profit, net profit), usually with guidance and a call the same day. Its figures are preliminary, neither audited nor reviewed.</p>
+      <ul class="facts">
+        <li><span class="k">SK hynix (Korea)</span> a newsroom release, plus a 6-K titled "Preliminary Results of Operations". The 6-K says the figures "may differ from the final results". October 28th was this one.</li>
+        <li><span class="k">Micron (US)</span> a press release attached to a form 8-K (exhibit 99.1, under Item 2.02, "Results of Operations and Financial Condition").</li>
+        <li><span class="k">Synonyms</span> earnings release, earnings announcement, results announcement.</li>
+        <li><span class="k">Not a synonym</span> "earnings report", though often used for it. The press uses it for the release, and "earnings" is the American word for net profit, our Π<sup>n</sup>, while the release says far more than that. We don't use the term.</li>
+      </ul>
+    </li>
+    <li>
+      <h2>Results call</h2>
+      <p>The call with analysts on the release day.</p>
+      <ul class="facts">
+        <li><span class="k">Synonyms</span> earnings call, conference call.</li>
+      </ul>
+    </li>
+    <li>
+      <h2>Quarterly report</h2>
+      <p>The full filing for a quarter: condensed financial statements with notes, such as sales split into DRAM and NAND, or the finance lines. The auditor has reviewed it but not audited it. Its figures are the final ones for the quarter.</p>
+      <ul class="facts">
+        <li><span class="k">SK hynix (Korea)</span> <span class="ko">분기보고서</span>, "quarterly business report", for January to March and July to September. Korean law sets the deadline at 45 days after the quarter (Article 160 of the capital markets act). It is filed in Korean, and an English summary follows on a 6-K some days later.</li>
+        <li><span class="k">Micron (US)</span> form 10-Q, for each of its first three fiscal quarters. It is due 40 days after the quarter for a company of Micron's size (45 for smaller ones).</li>
+        <li><span class="k">International (IFRS)</span> an "interim financial report", the standard being IAS 34, Interim Financial Reporting. "Interim" means any period shorter than a year, so it covers the semi-annual report too.</li>
+      </ul>
+    </li>
+    <li>
+      <h2>Semi-annual report</h2>
+      <p>The same for the first half-year, January to June.</p>
+      <ul class="facts">
+        <li><span class="k">SK hynix (Korea)</span> <span class="ko">반기보고서</span>, filed in English as a 6-K titled "Semi-Annual Business Report" on August 18th, 2026. Its statements are marked "Unaudited", with a review report by KPMG Samjong, SK hynix's auditor. It is also due within 45 days (Article 160).</li>
+        <li><span class="k">US</span> none. The second quarter gets an ordinary 10-Q.</li>
+        <li><span class="k">European Union</span> the half-yearly financial report.</li>
+      </ul>
+    </li>
+    <li>
+      <h2>Annual report</h2>
+      <p>The full filing for a fiscal year, audited.</p>
+      <ul class="facts">
+        <li><span class="k">SK hynix (Korea)</span> <span class="ko">사업보고서</span>, "business report", due 90 days after the year (Article 159).</li>
+        <li><span class="k">Micron (US)</span> form 10-K. It is due 60 days after the year for a company of Micron's size; the one for fiscal 2026 was filed October 9th, 2026.</li>
+        <li><span class="k">Foreign company listed in the US</span> form 20-F, within four months of the year's end.</li>
+        <li><span class="k">Not a synonym</span> the glossy "annual report to shareholders", which is not the 10-K or the business report.</li>
+      </ul>
+    </li>
+  </ol>
+  <footer>Sources and the full entries: the project glossary, research/glossary.md, section "Company reports".</footer>
+</main>

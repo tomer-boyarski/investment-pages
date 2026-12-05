@@ -1,0 +1,408 @@
+<title>AI Compute Supply Chain</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#EEF1F4; --paper:#FFFFFF; --ink:#14202B; --ink-2:#4A5764; --ink-3:#7C8792; --line:#CBD3DA;
+  --accent:#B8622A; --accent-soft:#F3E3D6;
+  --c-machines:#3B6EA8; --c-materials:#6E7F2E; --c-chips:#B8622A; --c-memory:#7A5AA6;
+  --c-capacity:#2F8F83; --c-power:#C48A1C; --c-tokens:#B4487A; --c-capital:#6B7280;
+  --sheet:#FFFFFF; --shadow:0 -8px 30px rgba(20,32,43,.18);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F161D; --paper:#182129; --ink:#E6EBF0; --ink-2:#AEB9C4; --ink-3:#7F8B97; --line:#2C3842;
+    --accent:#D98B52; --accent-soft:#3A2416;
+    --c-machines:#6FA0DC; --c-materials:#A3B84E; --c-chips:#D98B52; --c-memory:#A98BD6;
+    --c-capacity:#56B9AC; --c-power:#E0AE45; --c-tokens:#D97AA8; --c-capital:#9AA3AE;
+    --sheet:#182129; --shadow:0 -8px 30px rgba(0,0,0,.5);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F161D; --paper:#182129; --ink:#E6EBF0; --ink-2:#AEB9C4; --ink-3:#7F8B97; --line:#2C3842;
+  --accent:#D98B52; --accent-soft:#3A2416;
+  --c-machines:#6FA0DC; --c-materials:#A3B84E; --c-chips:#D98B52; --c-memory:#A98BD6;
+  --c-capacity:#56B9AC; --c-power:#E0AE45; --c-tokens:#D97AA8; --c-capital:#9AA3AE;
+  --sheet:#182129; --shadow:0 -8px 30px rgba(0,0,0,.5);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-text-size-adjust:100%}
+a{color:var(--accent)}
+.wrap{max-width:1100px;margin:0 auto;padding:18px 14px 60vh}
+header{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
+h1{font:700 30px/1.05 "IBM Plex Sans Condensed","Arial Narrow",sans-serif;letter-spacing:-.01em;margin:0;text-wrap:balance}
+.lede{margin:0;color:var(--ink-2);max-width:62ch}
+.lede b{color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font:500 12px/1.3 "IBM Plex Sans Condensed",sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:18px;height:3px;border-radius:2px;display:inline-block}
+.legend .conf i{background:none;height:0;border-top:3px solid var(--ink-2);width:18px}
+.legend .conf.a i{border-top-style:dashed}
+.legend .conf.n i{border-top-style:dotted}
+.hint{font-size:13px;color:var(--ink-3)}
+/* graph */
+.graph{position:relative}
+.graph svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.graph svg path{fill:none;stroke-width:1.6;opacity:.55;transition:opacity .2s}
+.graph svg.sel path{opacity:.07}
+.graph svg.sel path.on{opacity:1;stroke-width:2.4}
+.graph svg path.a{stroke-dasharray:6 4}
+.graph svg path.n{stroke-dasharray:2 4}
+.graph svg .pill{font:500 11px "IBM Plex Mono",monospace}
+.graph svg .pill rect{fill:var(--paper);stroke:var(--line)}
+.graph svg .pill text{fill:var(--ink)}
+.layers{position:relative;z-index:1;display:flex;flex-direction:column;gap:34px}
+.layer{display:grid;grid-template-columns:1fr;gap:8px}
+.layer-h{display:flex;align-items:baseline;gap:10px;font:600 12px/1.2 "IBM Plex Sans Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.layer-h .depth{font:500 12px "IBM Plex Mono",monospace;color:var(--accent)}
+.layer-h .what{font:400 12px/1.3 "IBM Plex Sans",sans-serif;text-transform:none;letter-spacing:0;color:var(--ink-3)}
+.nodes{display:flex;flex-wrap:wrap;gap:8px}
+.node{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:7px 10px 6px;min-width:0;flex:0 1 auto;cursor:pointer;text-align:left;color:var(--ink);font:inherit;transition:border-color .15s,box-shadow .15s,opacity .2s}
+.node:hover{border-color:var(--ink-3)}
+.node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.node.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.node.peer{border-color:var(--ink-3)}
+.graph.sel .node:not(.on):not(.peer){opacity:.45}
+.node .n{font:600 14px/1.2 "IBM Plex Sans Condensed",sans-serif;letter-spacing:.005em}
+.node .m{font:400 12px/1.35 "IBM Plex Sans",sans-serif;color:var(--ink-2);margin-top:1px}
+.node .t{font:500 11px/1.4 "IBM Plex Mono",monospace;color:var(--ink-3);margin-top:2px;font-variant-numeric:tabular-nums}
+.node .t b{color:var(--accent);font-weight:500}
+/* sheet */
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:52vh;background:var(--sheet);border-top:1px solid var(--line);box-shadow:var(--shadow);border-radius:14px 14px 0 0;transform:translateY(105%);transition:transform .25s;z-index:20;display:flex;flex-direction:column}
+.sheet.open{transform:none}
+.sheet-h{display:flex;align-items:flex-start;gap:10px;padding:12px 16px 8px;border-bottom:1px solid var(--line)}
+.sheet-h .grab{position:absolute;top:6px;left:50%;width:36px;height:4px;border-radius:2px;background:var(--line);transform:translateX(-50%)}
+.sheet-h h2{font:700 20px/1.1 "IBM Plex Sans Condensed",sans-serif;margin:4px 0 0;flex:1}
+.sheet-h .meta{font:400 12px/1.4 "IBM Plex Sans",sans-serif;color:var(--ink-2);margin-top:3px}
+.sheet-h .meta code{font:500 11px "IBM Plex Mono",monospace;color:var(--ink-3)}
+.close{background:none;border:1px solid var(--line);border-radius:6px;color:var(--ink-2);font:500 13px "IBM Plex Sans",sans-serif;padding:6px 10px;cursor:pointer;margin-top:4px}
+.sheet-b{overflow:auto;padding:10px 16px 18px;display:flex;flex-direction:column;gap:14px}
+.sheet-b h3{font:600 12px/1.2 "IBM Plex Sans Condensed",sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);margin:0 0 6px}
+.sheet-b p.note{margin:0;color:var(--ink-2);font-size:13px}
+.deal{display:grid;grid-template-columns:4px 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.deal:first-of-type{border-top:0}
+.deal i{border-radius:2px;display:block}
+.deal .who{font:600 14px/1.25 "IBM Plex Sans Condensed",sans-serif}
+.deal .who span{font-weight:500;color:var(--ink-3)}
+.deal .what{font-size:13px;color:var(--ink);margin-top:1px}
+.deal .price{font:500 12.5px/1.45 "IBM Plex Mono",monospace;color:var(--ink);margin-top:2px;font-variant-numeric:tabular-nums}
+.deal .conf{font:500 11px/1.4 "IBM Plex Sans Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-top:2px}
+.deal .conf a{margin-left:6px;text-transform:none;letter-spacing:0}
+footer{margin-top:40px;color:var(--ink-3);font-size:12.5px;max-width:70ch}
+footer p{margin:6px 0}
+@media (min-width:700px){
+  .layer{grid-template-columns:150px 1fr;gap:14px}
+  .layer-h{flex-direction:column;gap:3px;padding-top:6px}
+  .wrap{padding-bottom:40vh}
+}
+@media (prefers-reduced-motion: reduce){ .sheet,.node,.graph svg path{transition:none} }
+</style>
+
+<div class="wrap">
+<header>
+  <h1>AI Compute Supply Chain</h1>
+  <p class="lede">Who sells what to whom, from the mirrors inside a lithography machine up to the tokens a trading firm buys. <b>Arrows point from supplier to customer</b>, bottom of the stack to top. Tap a company to see what it buys, what it sells, and the price where one is public.</p>
+  <div class="legend" id="legend"></div>
+  <div class="legend">
+    <span class="conf d"><i></i>disclosed</span>
+    <span class="conf a"><i></i>analyst / rumor</span>
+    <span class="conf n"><i></i>price not found</span>
+  </div>
+  <div class="hint">Market caps are snapshots near September 8th, 2026. Per-unit prices for wafers, GPUs and memory are never disclosed by the companies; those are trade-press estimates.</div>
+</header>
+
+<div class="graph" id="graph">
+  <svg id="edges" aria-hidden="true"></svg>
+  <div class="layers" id="layers"></div>
+</div>
+
+<footer>
+  <p><b>Reading it.</b> Depth 0 is the money coming in. Each depth below it is a supplier to the one above; some arrows skip levels (Nvidia sells straight to labs, ASML sells to memory makers as well as to TSMC). The single-company nodes near the bottom are the chokepoints: one maker of EUV tools, one maker of its optics, one build-up film, one leading-edge foundry, three memory makers.</p>
+  <p><b>Sources.</b> Compiled September 8th, 2026 from company announcements, SEC filings, CNBC, TechCrunch, Tom's Hardware, TrendForce and the Dwarkesh Patel interview with Dylan Patel of August 25th, 2026. Solid arrows are disclosed deals; dashed arrows carry analyst or trade-press estimates; dotted arrows are real supply relationships with no public price found.</p>
+</footer>
+</div>
+
+<div class="sheet" id="sheet" role="dialog" aria-label="Company details">
+  <div class="sheet-h"><div class="grab"></div><div style="flex:1"><h2 id="sh-name"></h2><div class="meta" id="sh-meta"></div></div><button class="close" id="sh-close" type="button">Close</button></div>
+  <div class="sheet-b" id="sh-body"></div>
+</div>
+
+<script>
+const CATS = {
+  machines:{l:'Machines',v:'--c-machines'},
+  materials:{l:'Materials',v:'--c-materials'},
+  chips:{l:'Chips & systems',v:'--c-chips'},
+  memory:{l:'Memory',v:'--c-memory'},
+  capacity:{l:'Datacenter capacity',v:'--c-capacity'},
+  power:{l:'Power & facility',v:'--c-power'},
+  tokens:{l:'Tokens & models',v:'--c-tokens'},
+  capital:{l:'Capital & equity',v:'--c-capital'},
+};
+const LAYERS = [
+  {d:0,t:'End customers',w:'Pay for tokens, subscriptions, and copilots'},
+  {d:1,t:'Frontier labs',w:'Train and serve the models'},
+  {d:2,t:'Clouds & datacenter operators',w:'Rent out megawatts of racks'},
+  {d:3,t:'Power & facility',w:'Electricity, turbines, cooling, transformers'},
+  {d:4,t:'Chip designers & systems',w:'Accelerators, networking, servers'},
+  {d:5,t:'Chip manufacturing',w:'Foundry, memory, packaging, substrates'},
+  {d:6,t:'Fab equipment & materials',w:'The tools and inputs that make chips'},
+];
+const NODES = [
+  // depth 0
+  {id:'jane',d:0,n:'Jane Street',m:'Proprietary trading firm and market maker',t:'private · 2025 trading revenue $39.6B',note:'Private partnership, no market cap. One of the largest ETF market makers. Named early tester of OpenAI\'s Ultrafast mode (August 2026); Dylan Patel calls it one of Anthropic\'s biggest customers.'},
+  {id:'cursor',d:0,n:'Cursor',m:'AI coding tool',t:'private',note:'Resells frontier models to developers as a subscription.'},
+  {id:'meta',d:0,n:'Meta',m:'Customer of Anthropic, and builds its own models',t:'META · ~$1.57T'},
+  {id:'ent',d:0,n:'Enterprises & consumers',m:'API and subscriptions',t:'ChatGPT / Claude plans, API rate cards'},
+  // depth 1
+  {id:'openai',d:1,n:'OpenAI',m:'GPT-5.6, GPT-6 Astra',t:'private · Microsoft owns 27%',note:'Above 5 GW of compute by end of 2026 per Dylan Patel. Astra shipped as GPT-6 Astra on September 3rd, 2026 after a self-imposed two-week training pause.'},
+  {id:'anthropic',d:1,n:'Anthropic',m:'Claude Opus, Sonnet, Haiku; Mythos',t:'private · Amazon and Google hold stakes',note:'Revenue per megawatt "as high as $50M" per year per Dylan Patel; roughly three quarters of revenue is API (public reporting, not re-verified).'},
+  // depth 2
+  {id:'msft',d:2,n:'Microsoft Azure',m:'Hyperscaler',t:'MSFT · ~$3.71T'},
+  {id:'aws',d:2,n:'Amazon Web Services',m:'Hyperscaler; Trainium chips (Annapurna Labs)',t:'AMZN · ~$2.79T',note:'Trainium is Amazon\'s in-house AI accelerator, designed by its Annapurna Labs unit, fabbed at TSMC. Trainium2 fills Project Rainier for Anthropic; Trainium3 is the 2026 generation.'},
+  {id:'gcp',d:2,n:'Google Cloud / TPU',m:'Hyperscaler; TPU chips co-designed with Broadcom',t:'GOOGL · ~$4.10T'},
+  {id:'oracle',d:2,n:'Oracle (Stargate)',m:'Cloud; Abilene TX site with Crusoe',t:'ORCL · ~$457–570B (sources disagree)'},
+  {id:'crwv',d:2,n:'CoreWeave',m:'Neocloud',t:'CRWV · ~$49B'},
+  {id:'nebius',d:2,n:'Nebius',m:'Neocloud',t:'NBIS · ~$62B'},
+  {id:'fluid',d:2,n:'Fluidstack',m:'Neocloud; builds and runs sites, owns no chips',t:'private · ~$18B valuation'},
+  {id:'spacex',d:2,n:'SpaceX / xAI (Colossus)',m:'Memphis datacenters, sells capacity',t:'private · absorbed xAI February 2026'},
+  {id:'iren',d:2,n:'IREN',m:'Bitcoin miner turned AI cloud; Childress TX',t:'IREN · ~$17.6B',note:'Formerly Iris Energy. Targets 1.2 GW by 2027 and above $4.0B annualized AI cloud revenue in 2026. Stock roughly doubled in the month to September 4th, 2026.'},
+  {id:'corz',d:2,n:'Core Scientific',m:'Bitcoin miner turned host',t:'CORZ · ~$9B (being acquired by CoreWeave)'},
+  {id:'miners',d:2,n:'Other miners pivoting',m:'Applied Digital, Cipher, TeraWulf, Hut 8, Riot, Bitdeer',t:'APLD · CIFR · WULF · HUT · RIOT'},
+  // depth 3
+  {id:'turb',d:3,n:'Gas turbines',m:'GE Vernova, Siemens Energy, Mitsubishi Power',t:'GEV · ~$251B',note:'GE Vernova backlog 116 GW, lead times to 2031, about a fifth of buyers are datacenter developers.'},
+  {id:'nuc',d:3,n:'Nuclear operators',m:'Constellation, Talen, Vistra',t:'CEG · ~$106B · TLN · ~$15B'},
+  {id:'util',d:3,n:'Utilities & grid',m:'Entergy, Dominion, Oncor / ERCOT',t:'ETR · D'},
+  {id:'cool',d:3,n:'Cooling & power distribution',m:'Vertiv, Schneider Electric',t:'VRT · ~$108B'},
+  {id:'xfmr',d:3,n:'Transformers & switchgear',m:'Siemens, Hitachi Energy, Eaton',t:'ETN · SIE · 6501'},
+  // depth 4
+  {id:'nvda',d:4,n:'Nvidia',m:'GPUs, NVLink, InfiniBand / Ethernet',t:'NVDA · ~$4.5–5.6T',note:'FY2026 revenue $215.9B. Four direct customers are each above 10% of revenue, 61% combined. Also rents capacity back from IREN.'},
+  {id:'amd',d:4,n:'AMD',m:'MI350 / MI450 GPUs',t:'AMD · ~$260–780B (sources disagree)'},
+  {id:'avgo',d:4,n:'Broadcom',m:'Custom accelerators, Ethernet switches',t:'AVGO · ~$1.70T'},
+  {id:'cbrs',d:4,n:'Cerebras',m:'Wafer-scale inference systems',t:'CBRS · ~$48B (IPO May 2026)'},
+  {id:'anet',d:4,n:'Arista',m:'AI Ethernet switching',t:'ANET · ~$244B'},
+  {id:'optics',d:4,n:'Optical transceivers',m:'Coherent, Lumentum, Innolight, Eoptolink',t:'COHR · LITE · 300308 · 300502'},
+  {id:'odm',d:4,n:'Server & rack builders',m:'Foxconn, Quanta, Wiwynn, Supermicro, Dell',t:'2317 · 2382 · 6669 · SMCI · DELL'},
+  {id:'asic',d:4,n:'ASIC design services',m:'Marvell, Alchip, MediaTek',t:'MRVL · ~$201B'},
+  // depth 5
+  {id:'tsmc',d:5,n:'TSMC',m:'Leading-edge foundry; CoWoS packaging',t:'TSM · ~$2.22T'},
+  {id:'hbm',d:5,n:'HBM memory',m:'SK Hynix, Samsung, Micron',t:'000660 · ~$948B · MU · ~$1.15T',note:'HBM is high-bandwidth memory stacked beside the GPU. Only three makers; SK Hynix holds roughly two thirds of Nvidia\'s HBM4 supply.'},
+  {id:'subs',d:5,n:'Substrates',m:'Ibiden, Unimicron, Kinsus, AT&S',t:'4062 · 3037 · 3189 · ATS'},
+  {id:'osat',d:5,n:'Packaging & test',m:'Amkor, ASE',t:'AMKR · ~$12B · ASX · ~$98B'},
+  // depth 6
+  {id:'asml',d:6,n:'ASML',m:'Only maker of EUV lithography tools',t:'ASML · ~$659B'},
+  {id:'zeiss',d:6,n:'Carl Zeiss SMT',m:'EUV mirrors and optics, sole supplier',t:'private · ASML owns 24.9%',note:'Says it must make optics for 100 EUV tools a year by 2030, up from what it believed at the start of 2026.'},
+  {id:'tools',d:6,n:'Other fab tools',m:'Applied Materials, Lam, Tokyo Electron, KLA',t:'AMAT ~$361B · LRCX ~$385B · KLAC ~$243B · 8035'},
+  {id:'wafer',d:6,n:'Silicon wafers',m:'Shin-Etsu, SUMCO',t:'4063 · 3436'},
+  {id:'abf',d:6,n:'Ajinomoto',m:'ABF build-up film for substrates',t:'2802',note:'A food company whose insulating film is in nearly every advanced chip package.'},
+];
+// conf: d disclosed, a analyst/rumor, n not found
+const EDGES = [
+  // equipment & materials
+  {f:'zeiss',t:'asml',c:'materials',w:'EUV mirror and optics systems',p:'€4.41B of purchases in 2025; no per-set price',k:'d',s:['ASML press release','https://www.asml.com/en/news/press-releases/2016/zeiss-and-asml-strengthen-partnership-for-next-generation-of-euv-lithography']},
+  {f:'asml',t:'tsmc',c:'machines',w:'EUV lithography tools',p:'~$183M low-NA (est.), ~$380M high-NA per tool',k:'d',s:['TechPowerUp','https://www.techpowerup.com/319071/asml-high-na-euv-twinscan-exe-machines-cost-usd-380-million-10-20-units-already-booked']},
+  {f:'asml',t:'hbm',c:'machines',w:'EUV lithography tools (DRAM)',p:'same tool prices; SK Hynix among first high-NA buyers',k:'d'},
+  {f:'tools',t:'tsmc',c:'machines',w:'Deposition, etch, inspection tools',p:'per-tool price not found',k:'n'},
+  {f:'tools',t:'hbm',c:'machines',w:'Deposition, etch, inspection tools',p:'per-tool price not found',k:'n'},
+  {f:'wafer',t:'tsmc',c:'materials',w:'300 mm silicon wafers',p:'price not found',k:'n'},
+  {f:'wafer',t:'hbm',c:'materials',w:'300 mm silicon wafers',p:'price not found',k:'n'},
+  {f:'abf',t:'subs',c:'materials',w:'ABF build-up film',p:'~35%+ global share, near-sole source in its category; price not found',k:'a',s:['MarketsandMarkets','https://www.marketsandmarkets.com/Market-Reports/ajinomoto-build-up-film-market-234361012.html']},
+  // chip manufacturing
+  {f:'tsmc',t:'nvda',c:'chips',w:'N3/N4 wafers and CoWoS packaging',p:'~$19.5–21k per 3 nm wafer (analyst); CoWoS up ~20% in 2025',k:'a',s:["Tom's Hardware",'https://www.tomshardware.com/tech-industry/tsmcs-wafer-pricing-now-usd18-000-for-a-3nm-wafer-increased-by-over-3x-in-10-years-analyst']},
+  {f:'tsmc',t:'amd',c:'chips',w:'N3/N5 wafers',p:'~$16–18.5k per 5 nm wafer (analyst)',k:'a'},
+  {f:'tsmc',t:'avgo',c:'chips',w:'Wafers for custom accelerators',p:'analyst wafer prices as above',k:'a'},
+  {f:'tsmc',t:'cbrs',c:'chips',w:'Wafer-scale dies',p:'not found',k:'n'},
+  {f:'hbm',t:'nvda',c:'memory',w:'HBM3E / HBM4 stacks',p:'HBM4 ~$14/GB early production (trade press); prices forecast to roughly double in 2027',k:'a',s:['TrendForce','https://www.trendforce.com/news/2026/01/28/news-sk-hynix-reportedly-to-supply-about-two-thirds-of-nvidia-hbm4-samsung-targets-early-delivery/']},
+  {f:'hbm',t:'amd',c:'memory',w:'HBM stacks',p:'not found',k:'n'},
+  {f:'hbm',t:'avgo',c:'memory',w:'HBM stacks for TPU and custom chips',p:'not found',k:'n'},
+  {f:'subs',t:'osat',c:'materials',w:'ABF package substrates',p:'not found',k:'n'},
+  {f:'osat',t:'nvda',c:'chips',w:'Packaging and test',p:'not found',k:'n'},
+  {f:'osat',t:'amd',c:'chips',w:'Packaging and test',p:'not found',k:'n'},
+  {f:'asic',t:'aws',c:'chips',w:'ASIC design services for Trainium',p:'not found',k:'n'},
+  {f:'asic',t:'gcp',c:'chips',w:'ASIC design services for TPU',p:'not found',k:'n'},
+  // chip designers & systems → clouds and labs
+  {f:'nvda',t:'odm',c:'chips',w:'GPU modules and reference racks',p:'~$2–3.4M per GB200 NVL72 rack (est.); Vera Rubin rack rumored up to $8.8M',k:'a',s:["Tom's Hardware",'https://www.tomshardware.com/tech-industry/artificial-intelligence/price-of-nvidias-vera-rubin-nvl72-racks-skyrockets-to-as-much-as-usd8-8-million-apiece-but-server-makers-margins-will-be-tight-nvidia-is-moving-closer-to-shipping-entire-full-scale-systems']},
+  {f:'nvda',t:'msft',c:'chips',w:'GPU systems',p:'four >10% customers = 61% of Nvidia revenue; per-GPU ~$28–42k (est.)',k:'a',s:['Nvidia FY2026 results','https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-fourth-quarter-and-fiscal-2026']},
+  {f:'nvda',t:'aws',c:'chips',w:'GPU systems',p:'not disclosed per customer',k:'a'},
+  {f:'nvda',t:'gcp',c:'chips',w:'GPU systems',p:'not disclosed per customer',k:'a'},
+  {f:'nvda',t:'oracle',c:'chips',w:'GPU systems for Stargate',p:'not disclosed',k:'a'},
+  {f:'nvda',t:'crwv',c:'chips',w:'GPU systems',p:'not disclosed',k:'a'},
+  {f:'nvda',t:'spacex',c:'chips',w:'220k+ GPUs in Colossus 1, ~110k in Colossus 2',p:'not disclosed',k:'a'},
+  {f:'nvda',t:'iren',c:'chips',w:'GB300 systems for Horizon',p:'not disclosed',k:'a'},
+  {f:'nvda',t:'meta',c:'chips',w:'GPU systems',p:'not disclosed',k:'a'},
+  {f:'amd',t:'openai',c:'chips',w:'MI450 GPUs, 1 GW from H2 2026 rising to 6 GW',p:'warrant for up to 160M AMD shares (~10%); AMD guides "tens of billions"',k:'d',s:['AMD','https://www.amd.com/en/newsroom/press-releases/2025-10-6-amd-and-openai-announce-strategic-partnership-to-d.html']},
+  {f:'amd',t:'oracle',c:'chips',w:'MI-series GPUs',p:'not found',k:'n'},
+  {f:'avgo',t:'openai',c:'chips',w:'Custom accelerators, 10 GW, H2 2026 to 2029',p:'terms undisclosed; ~$10B reported',k:'a',s:['CNBC','https://www.cnbc.com/2025/10/13/openai-partners-with-broadcom-custom-ai-chips-alongside-nvidia-amd.html']},
+  {f:'avgo',t:'gcp',c:'chips',w:'TPU co-design and Ethernet',p:'not found',k:'n'},
+  {f:'avgo',t:'meta',c:'chips',w:'MTIA co-design',p:'not found',k:'n'},
+  {f:'cbrs',t:'openai',c:'capacity',w:'Wafer-scale inference, 750 MW through 2028',p:'> $10B (reported)',k:'a',s:['CNBC','https://www.cnbc.com/2026/01/14/cerebras-scores-openai-deal-worth-over-10-billion.html']},
+  {f:'anet',t:'msft',c:'chips',w:'AI Ethernet switches',p:'Arista 2026 AI revenue target $3.6B',k:'d'},
+  {f:'anet',t:'meta',c:'chips',w:'AI Ethernet switches',p:'included in the $3.6B target',k:'d'},
+  {f:'optics',t:'nvda',c:'chips',w:'800G / 1.6T transceivers',p:'per-module price not found',k:'n'},
+  {f:'optics',t:'msft',c:'chips',w:'800G / 1.6T transceivers',p:'per-module price not found',k:'n'},
+  {f:'odm',t:'msft',c:'chips',w:'Integrated AI racks',p:'integration markup not found',k:'n'},
+  {f:'odm',t:'crwv',c:'chips',w:'Integrated AI racks',p:'integration markup not found',k:'n'},
+  {f:'odm',t:'iren',c:'chips',w:'Integrated GB300 racks',p:'not found',k:'n'},
+  // power & facility → operators
+  {f:'turb',t:'spacex',c:'power',w:'Gas turbines (Memphis)',p:'~$790–950/kW; new orders 10–20 points higher; lead times to 2031',k:'d',s:['Turbomachinery','https://www.turbomachinerymag.com/view/ge-vernova-gas-turbine-backlog-hits-116-gw-as-power-orders-more-than-double']},
+  {f:'turb',t:'oracle',c:'power',w:'Gas turbines (Abilene)',p:'same price range',k:'d'},
+  {f:'nuc',t:'msft',c:'power',w:'Nuclear power, Three Mile Island restart, 20-year PPA',p:'~$110–115/MWh (analyst est.)',k:'a',s:['Bloomberg','https://www.bloomberg.com/news/articles/2024-09-25/microsoft-to-pay-hefty-price-for-three-mile-island-clean-power']},
+  {f:'nuc',t:'aws',c:'power',w:'Nuclear power, Susquehanna, 1.92 GW, 17-year PPA',p:'$18B total; ~$80/MWh implied',k:'d',s:['Utility Dive','https://www.utilitydive.com/news/talen-amazon-aws-susquehanna-nuclear-data-centert/750440/']},
+  {f:'util',t:'msft',c:'power',w:'Grid electricity, large-load tariffs',p:'$/MWh not found; typical opex $1–5M per MW-year (secondary)',k:'n'},
+  {f:'util',t:'iren',c:'power',w:'Grid electricity (ERCOT, Texas)',p:'not found',k:'n'},
+  {f:'util',t:'crwv',c:'power',w:'Grid electricity',p:'not found',k:'n'},
+  {f:'cool',t:'msft',c:'power',w:'Liquid cooling, power distribution',p:'Vertiv $15B AI backlog; 2026 revenue guide $13.25–13.75B',k:'d'},
+  {f:'cool',t:'crwv',c:'power',w:'Liquid cooling, power distribution',p:'in Vertiv backlog',k:'d'},
+  {f:'cool',t:'iren',c:'power',w:'Liquid cooling for GB300',p:'not found',k:'n'},
+  {f:'xfmr',t:'msft',c:'power',w:'Transformers, switchgear',p:'price and lead times not found',k:'n'},
+  {f:'xfmr',t:'fluid',c:'power',w:'Transformers, switchgear',p:'not found',k:'n'},
+  // operators → labs
+  {f:'msft',t:'openai',c:'capacity',w:'Azure compute',p:'$250B incremental commitment; Microsoft holds 27% of OpenAI',k:'d',s:['Microsoft','https://blogs.microsoft.com/blog/2025/10/28/the-next-chapter-of-the-microsoft-openai-partnership/']},
+  {f:'oracle',t:'openai',c:'capacity',w:'Stargate capacity, 4.5 GW',p:'$300B over ~5 years from 2027',k:'d',s:['OpenAI','https://openai.com/index/stargate-advances-with-partnership-with-oracle/']},
+  {f:'crwv',t:'openai',c:'capacity',w:'GPU cloud capacity',p:'$22.4B cumulative (2025 contracts)',k:'d',s:['CoreWeave IR','https://investors.coreweave.com/news/news-details/2025/CoreWeave-Expands-Agreement-with-OpenAI-by-up-to-6-5B/default.aspx']},
+  {f:'crwv',t:'msft',c:'capacity',w:'GPU cloud capacity',p:'not found (Microsoft was CoreWeave\'s largest customer)',k:'n'},
+  {f:'nebius',t:'msft',c:'capacity',w:'Dedicated GPU capacity, Vineland NJ, 5 years',p:'$17.4B, up to $19.4B',k:'d',s:['SEC 6-K','https://www.sec.gov/Archives/edgar/data/1513845/000110465925088312/tm2525580d1_6k.htm']},
+  {f:'fluid',t:'anthropic',c:'capacity',w:'Custom datacenters, Texas and New York',p:'$50B',k:'d',s:['CNBC','https://www.cnbc.com/2025/11/12/anthropic-ai-data-centers-texas-new-york.html']},
+  {f:'gcp',t:'anthropic',c:'chips',w:'TPUs, up to 1M chips, >1 GW in 2026',p:'"tens of billions"',k:'d',s:['Anthropic','https://www.anthropic.com/news/google-broadcom-partnership-compute']},
+  {f:'gcp',t:'fluid',c:'capital',w:'Equity stake and lease backstop',p:'~14% stake; $3.2B backstop (secondary reporting)',k:'a'},
+  {f:'aws',t:'anthropic',c:'capacity',w:'Trainium capacity, Project Rainier, up to 5 GW',p:'$8B invested, up to $25B more; Anthropic committed >$100B to AWS over 10 years',k:'d',s:['CNBC','https://www.cnbc.com/2026/04/20/amazon-invest-up-to-25-billion-in-anthropic-part-of-ai-infrastructure.html']},
+  {f:'spacex',t:'anthropic',c:'capacity',w:'All of Colossus 1: 300+ MW, 220k+ GPUs',p:'$1.25B/month to May 2029 (~$40B); ≈ $50M per MW-year',k:'d',s:['CNBC','https://www.cnbc.com/2026/05/06/anthropic-spacex-data-center-capacity.html']},
+  {f:'spacex',t:'gcp',c:'capacity',w:'Colossus 2: ~110k GPUs',p:'$920M/month, Oct 2026 to Jun 2029 (~$30B)',k:'d',s:['TechCrunch','https://techcrunch.com/2026/06/05/google-will-pay-spacex-920m-per-month-for-compute/']},
+  {f:'iren',t:'msft',c:'capacity',w:'AI cloud, 200 MW of GB300, four 50 MW phases',p:'$9.7B over 5 years; first 50 MW delivered August 2026',k:'d',s:['IREN IR','https://iren.gcs-web.com/news-releases/news-release-details/iren-secures-97bn-ai-cloud-contract-microsoft']},
+  {f:'iren',t:'nvda',c:'capacity',w:'AI cloud capacity rented by Nvidia',p:'part of $2.8B new contracts (July 2026)',k:'d'},
+  {f:'corz',t:'crwv',c:'capacity',w:'Hosting capacity, then the whole company',p:'$9.0B all-stock acquisition',k:'d',s:['CoreWeave IR','https://investors.coreweave.com/news/news-details/2025/CoreWeave-to-Acquire-Core-Scientific/default.aspx']},
+  {f:'miners',t:'fluid',c:'capacity',w:'Leased sites (Cipher, TeraWulf), Google-backstopped',p:'deal values not found',k:'n'},
+  {f:'miners',t:'msft',c:'capacity',w:'Colocation leases',p:'not found',k:'n'},
+  // labs → customers
+  {f:'openai',t:'ent',c:'tokens',w:'GPT-5.6 tokens and ChatGPT plans',p:'Sol $5 in / $30 out per M tokens; Luna $0.20 / $1.20',k:'d'},
+  {f:'anthropic',t:'ent',c:'tokens',w:'Claude tokens and plans',p:'Opus $5 / $25 per M tokens; Haiku $1 / $5',k:'d'},
+  {f:'openai',t:'jane',c:'tokens',w:'GPT-5.6 Ultrafast (early access; Dylan Patel calls it exclusive)',p:'not found',k:'a'},
+  {f:'anthropic',t:'jane',c:'tokens',w:'Claude tokens for trading workflows',p:'not found; Dylan Patel: Jane Street captures $300–500M per MW of value',k:'a'},
+  {f:'anthropic',t:'meta',c:'tokens',w:'Claude tokens',p:'~10% of Anthropic revenue (Dylan Patel, rumor)',k:'a'},
+  {f:'anthropic',t:'cursor',c:'tokens',w:'Claude tokens',p:'not found',k:'n'},
+  {f:'openai',t:'cursor',c:'tokens',w:'GPT tokens',p:'not found',k:'n'},
+  {f:'openai',t:'msft',c:'tokens',w:'Models for Copilot; revenue share',p:'~20% revenue share reported',k:'a'},
+];
+
+const byId = Object.fromEntries(NODES.map(n=>[n.id,n]));
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+// legend
+const lg = document.getElementById('legend');
+for (const [k,c] of Object.entries(CATS)) { const s=document.createElement('span'); s.innerHTML=`<i style="background:var(${c.v})"></i>${c.l}`; lg.appendChild(s); }
+
+// layers & nodes
+const layersEl = document.getElementById('layers');
+for (const L of LAYERS){
+  const el=document.createElement('section'); el.className='layer';
+  el.innerHTML=`<div class="layer-h"><span class="depth">depth ${L.d}</span><span>${L.t}</span><span class="what">${L.w}</span></div><div class="nodes"></div>`;
+  const box=el.querySelector('.nodes');
+  for (const n of NODES.filter(n=>n.d===L.d)){
+    const b=document.createElement('button'); b.type='button'; b.className='node'; b.dataset.id=n.id;
+    b.innerHTML=`<div class="n">${n.n}</div><div class="m">${n.m}</div><div class="t">${n.t}</div>`;
+    b.addEventListener('click',e=>{e.stopPropagation();select(n.id);});
+    box.appendChild(b);
+  }
+  layersEl.appendChild(el);
+}
+
+// edges
+const svg=document.getElementById('edges'); const NS='http://www.w3.org/2000/svg';
+const graph=document.getElementById('graph');
+let selected=null;
+function draw(){
+  svg.innerHTML='';
+  const gr=graph.getBoundingClientRect();
+  svg.setAttribute('viewBox',`0 0 ${gr.width} ${gr.height}`);
+  const defs=document.createElementNS(NS,'defs');
+  for (const [k,c] of Object.entries(CATS)){
+    const m=document.createElementNS(NS,'marker');
+    m.setAttribute('id','ah-'+k); m.setAttribute('viewBox','0 0 10 10'); m.setAttribute('refX','9'); m.setAttribute('refY','5');
+    m.setAttribute('markerWidth','7'); m.setAttribute('markerHeight','7'); m.setAttribute('orient','auto-start-reverse');
+    const p=document.createElementNS(NS,'path'); p.setAttribute('d','M0,0 L10,5 L0,10 z'); p.setAttribute('fill',css(c.v)); p.setAttribute('stroke','none');
+    m.appendChild(p); defs.appendChild(m);
+  }
+  svg.appendChild(defs);
+  const pos={};
+  for (const b of graph.querySelectorAll('.node')){ const r=b.getBoundingClientRect(); pos[b.dataset.id]={x:r.left-gr.left,y:r.top-gr.top,w:r.width,h:r.height}; }
+  // spread multiple edges leaving/entering the same node across its width
+  const outs={},ins={};
+  EDGES.forEach((e,i)=>{(outs[e.f]=outs[e.f]||[]).push(i);(ins[e.t]=ins[e.t]||[]).push(i);});
+  const slot=(list,i,w)=>{const n=list.length,k=list.indexOf(i);return (k+1)/(n+1)*w;};
+  const labels=[];
+  EDGES.forEach((e,i)=>{
+    const a=pos[e.f],b=pos[e.t]; if(!a||!b) return;
+    const up=b.y+b.h<=a.y; const down=a.y+a.h<=b.y;
+    let x1,y1,x2,y2,d;
+    if(up){ x1=a.x+slot(outs[e.f],i,a.w); y1=a.y; x2=b.x+slot(ins[e.t],i,b.w); y2=b.y+b.h; }
+    else if(down){ x1=a.x+slot(outs[e.f],i,a.w); y1=a.y+a.h; x2=b.x+slot(ins[e.t],i,b.w); y2=b.y; }
+    else { x1=a.x+a.w; y1=a.y+a.h/2; x2=b.x; y2=b.y+b.h/2; if(x2<x1){x1=a.x;x2=b.x+b.w;} }
+    const dy=Math.abs(y2-y1), dx=Math.abs(x2-x1);
+    if(up||down){ d=Math.max(40,Math.min(160,dy*0.45)); var c1y=up?y1-d:y1+d, c2y=up?y2+d:y2-d; var path=`M${x1},${y1} C${x1},${c1y} ${x2},${c2y} ${x2},${y2}`; }
+    else { d=Math.max(30,dx*0.3); var path=`M${x1},${y1} C${x1+(x2>x1?d:-d)},${y1-40} ${x2-(x2>x1?d:-d)},${y2-40} ${x2},${y2}`; }
+    const p=document.createElementNS(NS,'path');
+    p.setAttribute('d',path); p.setAttribute('stroke',css(CATS[e.c].v)); p.setAttribute('marker-end',`url(#ah-${e.c})`);
+    p.setAttribute('class',e.k+(selected&&(e.f===selected||e.t===selected)?' on':''));
+    svg.appendChild(p);
+    if(selected&&(e.f===selected||e.t===selected)){
+      // midpoint of cubic at t=0.5
+      const mx=up||down?(x1+x2)/2:(x1+x2)/2, my=up||down?(y1+y2)/2:(y1+y2)/2-30;
+      labels.push({x:mx,y:my,txt:shortPrice(e),col:css(CATS[e.c].v)});
+    }
+  });
+  // pills, nudged apart vertically when they collide
+  labels.sort((p,q)=>p.y-q.y||p.x-q.x);
+  for(let i=1;i<labels.length;i++){const p=labels[i-1],q=labels[i]; if(Math.abs(q.y-p.y)<16&&Math.abs(q.x-p.x)<120) q.y=p.y+16;}
+  for(const l of labels){
+    const g=document.createElementNS(NS,'g'); g.setAttribute('class','pill');
+    const t=document.createElementNS(NS,'text'); t.textContent=l.txt; t.setAttribute('x',l.x); t.setAttribute('y',l.y+4); t.setAttribute('text-anchor','middle');
+    const w=l.txt.length*6.8+12; const r=document.createElementNS(NS,'rect');
+    r.setAttribute('x',l.x-w/2); r.setAttribute('y',l.y-8); r.setAttribute('width',w); r.setAttribute('height',16); r.setAttribute('rx',4); r.setAttribute('stroke',l.col);
+    g.appendChild(r); g.appendChild(t); svg.appendChild(g);
+  }
+  svg.classList.toggle('sel',!!selected);
+}
+function shortPrice(e){
+  const p=e.p; if(/not found|not disclosed/i.test(p)&&p.length>24) return 'price n/a';
+  const m=p.match(/(?:~|>|≈)?[\$€][\d.,]+\s?[kKMBT]?(?:\/(?:month|MWh|kW|GB|M tokens)| per [^;,(]+)?(?:[^;,(]{0,14})/); return m?m[0].trim().slice(0,34):p.slice(0,30);
+}
+
+// selection & sheet
+const sheet=document.getElementById('sheet');
+function select(id){
+  selected=id;
+  graph.classList.add('sel');
+  const peers=new Set(); EDGES.forEach(e=>{if(e.f===id)peers.add(e.t); if(e.t===id)peers.add(e.f);});
+  graph.querySelectorAll('.node').forEach(b=>{b.classList.toggle('on',b.dataset.id===id);b.classList.toggle('peer',peers.has(b.dataset.id));});
+  const n=byId[id];
+  document.getElementById('sh-name').textContent=n.n;
+  document.getElementById('sh-meta').innerHTML=`${n.m} · <code>${n.t}</code>`;
+  const body=document.getElementById('sh-body'); body.innerHTML='';
+  if(n.note){const p=document.createElement('p');p.className='note';p.textContent=n.note;body.appendChild(p);}
+  const sells=EDGES.filter(e=>e.f===id), buys=EDGES.filter(e=>e.t===id);
+  const block=(title,list,dir)=>{
+    if(!list.length) return;
+    const d=document.createElement('div'); d.innerHTML=`<h3>${title}</h3>`;
+    for(const e of list){
+      const other=byId[dir==='to'?e.t:e.f];
+      const conf={d:'disclosed',a:'analyst / rumor',n:'price not found'}[e.k];
+      const src=e.s?`<a href="${e.s[1]}" target="_blank" rel="noopener">${e.s[0]}</a>`:'';
+      const row=document.createElement('div'); row.className='deal';
+      row.innerHTML=`<i style="background:var(${CATS[e.c].v})"></i><div><div class="who"><span>${dir==='to'?'to':'from'}</span> ${other.n}</div><div class="what">${e.w}</div><div class="price">${e.p}</div><div class="conf">${CATS[e.c].l} · ${conf}${src}</div></div>`;
+      d.appendChild(row);
+    }
+    body.appendChild(d);
+  };
+  block('Sells',sells,'to'); block('Buys',buys,'from');
+  sheet.classList.add('open');
+  draw();
+}
+function clear(){ selected=null; graph.classList.remove('sel'); graph.querySelectorAll('.node').forEach(b=>b.classList.remove('on','peer')); sheet.classList.remove('open'); draw(); }
+document.getElementById('sh-close').addEventListener('click',clear);
+document.addEventListener('click',e=>{ if(!e.target.closest('.sheet')&&!e.target.closest('.node')&&selected) clear(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&selected) clear(); });
+
+new ResizeObserver(()=>draw()).observe(graph);
+if(document.fonts&&document.fonts.ready) document.fonts.ready.then(draw);
+draw();
+const mq=window.matchMedia('(prefers-color-scheme: dark)'); mq.addEventListener&&mq.addEventListener('change',draw);
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+</script>
