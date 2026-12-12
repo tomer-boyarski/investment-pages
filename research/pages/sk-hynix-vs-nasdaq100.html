@@ -1,0 +1,211 @@
+<style id="figure-style">/* figure-style v2: tools/figure_style.py, one look for every figure's tooltips */
+:root { --fs-tip-bg: #ffffff; --fs-tip-ink: #1d2228; --fs-tip-line: #5d6670; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; } }
+:root[data-theme="dark"] { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; }
+.js-plotly-plot .hoverlayer .hovertext > path,
+.js-plotly-plot .hoverlayer .axistext > path { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .hovertext text,
+.js-plotly-plot .hoverlayer .axistext text { fill: var(--fs-tip-ink) !important; }
+.js-plotly-plot .hoverlayer .legend rect.bg { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .legend text { fill: var(--fs-tip-ink) !important; }
+</style>
+<script id="figure-tips">/* figure-tips v1: tools/figure_style.py, a tooltip shows only what differs among the points drawn (framework-design section 84) */
+(function () {
+  if (window.__figTips) return; window.__figTips = true;
+  var ORIG = typeof WeakMap === "function" ? new WeakMap() : null, MINE = ORIG ? new WeakMap() : null, busy = false;
+  var TOK = /%\{([^\s%{}:]*)(:[^}]*)?\}/g;
+  function get(v, i) { return Array.isArray(v) ? v[i] : v; }
+  function npts(t) { var n = 0; ["x", "y", "customdata", "text", "hovertext", "lat", "z"].forEach(function (k) { if (Array.isArray(t[k]) && t[k].length > n) n = t[k].length; });
+    if (Array.isArray(t.hovertemplate) && t.hovertemplate.length > n) n = t.hovertemplate.length; return n; }
+  function drawn(t) { return t && /^(scatter|scattergl|bar)?$/.test(t.type || "") && t.visible !== false && t.visible !== "legendonly" && !/^(skip|none)$/.test(t.hoverinfo || ""); }
+  function resolve(t, i, s) {   /* fill the per-point parts we can read here; a formatted or coordinate field stays a token (it varies) */
+    return String(s).replace(TOK, function (m, path, fmt) {
+      if (fmt) return m;
+      var mm = /^(customdata|text|hovertext|meta)(?:\[(\d+)\])?$/.exec(path); if (!mm) return m;
+      var v = mm[1] === "meta" ? t.meta : get(t[mm[1]], i); if (mm[2] !== undefined) v = v == null ? v : v[+mm[2]];
+      if (v == null || typeof v === "object") return m;
+      return String(v).replace(/%\{/g, "%&#123;"); });
+  }
+  function split(body) {   /* items: lines at <br>, then ", " outside parentheses, tags and tokens */
+    return body.split(/<br\s*\/?>/i).map(function (line) {
+      var out = [], d = 0, tag = 0, tok = 0, cur = "";
+      for (var k = 0; k < line.length; k++) { var c = line[k];
+        if (c === "%" && line[k + 1] === "{") tok++; else if (c === "}" && tok) tok--;
+        else if (c === "(") d++; else if (c === ")" && d) d--;
+        else if (c === "<") { var close = line[k + 1] === "/", nm = /^<\/?(\w+)/.exec(line.slice(k)); if (nm && /^(b|i|em|strong|span|sub|sup|a)$/i.test(nm[1])) tag += close ? -1 : 1; if (tag < 0) tag = 0; }
+        if (c === "," && line[k + 1] === " " && !d && !tag && !tok) { out.push(cur); cur = ""; k++; continue; }
+        cur += c; }
+      out.push(cur); return out; });
+  }
+  function tip(t, i) {   /* the tooltip of point i as [lines of items, extra or null], or null when it is not ours to read */
+    var s;
+    if (t.hovertemplate != null && t.hovertemplate !== "") s = get(t.hovertemplate, i);
+    else if (t.hoverinfo === "text") { s = get(t.hovertext, i); if (s == null) s = get(t.text, i); if (s == null) return null; s = String(s).replace(/%\{/g, "%&#123;") + "<extra></extra>"; }
+    else return null;
+    if (s == null) return null;
+    s = resolve(t, i, s);
+    var ex = null, m = /<extra>([\s\S]*?)<\/extra>/i.exec(s);
+    if (m) { ex = m[1]; s = s.slice(0, m.index) + s.slice(m.index + m[0].length); }
+    return [split(s), ex];
+  }
+  function remember(t) {
+    if (!ORIG) return;
+    var o = ORIG.get(t), w = MINE.get(t);
+    if (!o || !w || w.ht !== t.hovertemplate) { o = { ht: t.hovertemplate }; ORIG.set(t, o); }
+    else t.hovertemplate = o.ht;
+  }
+  function pass(data) {   /* returns the new hovertemplates per trace index ({} when nothing is cut) */
+    var T = [], total = 0, count = {}, exs = {}, nex = 0, out = {};
+    (data || []).forEach(function (t, ti) { if (!t || typeof t !== "object") return; remember(t); if (!drawn(t)) return;
+      var n = npts(t) || 1, P = [];
+      for (var i = 0; i < n; i++) { var q = tip(t, i); if (!q) { P = null; break; } P.push(q); }
+      if (!P) return;
+      T.push([ti, t, P]);
+      P.forEach(function (q) { total++; var seen = {};
+        q[0].forEach(function (line) { line.forEach(function (it) { var k = it.trim(); if (k && !seen[k]) { seen[k] = 1; count[k] = (count[k] || 0) + 1; } }); });
+        if (q[1]) { exs[q[1]] = 1; nex++; } }); });
+    if (total < 2) return out;
+    var exConst = nex === total && Object.keys(exs).length === 1;
+    function cut(it) { var k = it.trim(); return k && count[k] === total && !/%\{/.test(k) && !/:\s*(<\/\w+>\s*)*$/.test(k); }   /* a heading ending in ":" names the value after it: kept */
+    T.forEach(function (r) { var ti = r[0], t = r[1], P = r[2], any = false;
+      var H = P.map(function (q) {
+        var lines = q[0].map(function (line) { var keep = line.filter(function (it) { if (cut(it)) { any = true; return false; } return true; }); return keep.join(", "); })
+                        .filter(function (l, j, a) { return l.trim() !== "" || (a.length === 1); });
+        if (!lines.length || !lines.join("").trim()) lines = [q[0][0].join(", ")];
+        var ex = q[1] == null ? "" : "<extra>" + (exConst ? "" : q[1]) + "</extra>";
+        if (q[1] != null && exConst && q[1] !== "") any = true;
+        return lines.join("<br>") + (q[1] == null ? "" : ex); });
+      if (!any) return;
+      out[ti] = H.every(function (h) { return h === H[0]; }) ? H[0] : H; });
+    return out;
+  }
+  function applyTo(data) {
+    var o = pass(data);
+    Object.keys(o).forEach(function (ti) { var t = data[ti]; t.hovertemplate = o[ti]; if (MINE) MINE.set(t, { ht: t.hovertemplate }); });
+  }
+  function hook(gd, P) {
+    if (!gd || gd.__figTipsOn || typeof gd.on !== "function") return; gd.__figTipsOn = true;
+    gd.on("plotly_restyle", function (ev) { if (busy) return; var e = ev && ev[0]; if (!e || !("visible" in e)) return;
+      busy = true; try { var d = gd.data || [], before = d.map(function (t) { return t.hovertemplate; }); applyTo(d);
+        var idx = [], ht = []; d.forEach(function (t, i) { if (t.hovertemplate !== before[i]) { idx.push(i); ht.push(t.hovertemplate); } });
+        if (idx.length) P.__figOrig.restyle(gd, { hovertemplate: ht }, idx); } catch (err) {} busy = false; });
+  }
+  function wrap(P) {
+    if (!P || P.__figOrig) return P;
+    var orig = { newPlot: P.newPlot, react: P.react, restyle: P.restyle }; P.__figOrig = orig;
+    ["newPlot", "react"].forEach(function (k) { if (typeof orig[k] !== "function") return;
+      P[k] = function (gd, data, layout, config) {
+        var node = typeof gd === "string" ? document.getElementById(gd) : gd;
+        var d = data && !Array.isArray(data) && data.data ? data.data : data;
+        try { if (Array.isArray(d)) applyTo(d); } catch (err) {}
+        var r = orig[k].apply(P, arguments);
+        try { hook(node, P); } catch (err) {}
+        return r; }; });
+    return P;
+  }
+  if (window.Plotly) wrap(window.Plotly);
+  else { var store; try { Object.defineProperty(window, "Plotly", { configurable: true, enumerable: true, get: function () { return store; }, set: function (v) { store = wrap(v); } }); } catch (err) {} }
+  window.__figTipsPass = pass;
+})();
+</script>
+<title>SK hynix vs Nasdaq-100 margins</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* Layout: one reading column, two stacked chart panels sharing the quarter axis. */
+:root {
+  --bg: #f7f7f4; --surface: #ffffff; --ink: #1d2228; --muted: #5d6670; --grid: #e2e4e0; --rule: #c9ccc6;
+  --cost: #b9b7ad; --rd: #4a3aa7; --sa: #e27ba0; --op: #2b74d6; --loss: #d9443f;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048;
+  --cost: #8d8b83; --rd: #8a7cf0; --sa: #ee8fb2; --op: #5b9cf0; --loss: #f0625d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048;
+  --cost: #8d8b83; --rd: #8a7cf0; --sa: #ee8fb2; --op: #5b9cf0; --loss: #f0625d; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 32px; }
+main { max-width: 1100px; margin: 0 auto; display: grid; gap: 14px; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 3.4vw, 30px); line-height: 1.15; margin: 0; text-wrap: balance; }
+p { margin: 0; max-width: 68ch; color: var(--muted); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.key span { display: inline-flex; align-items: center; gap: 7px; }
+.key i { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+#chart { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; width: 100%; height: 860px; min-width: 0; }
+footer { font-size: 12.5px; color: var(--muted); display: grid; gap: 6px; max-width: 90ch; }
+footer code { font-family: var(--font-data); font-size: 12px; }
+@media (max-width: 600px) { #chart { height: 760px; } }
+</style>
+
+<main>
+  <h1>Where each 100 of sales goes: SK hynix against the Nasdaq-100</h1>
+  <p>Every quarter from 2015 to the second quarter of 2026. Each bar is that quarter's sales set to 100. Hover over, or tap, any part of a bar to see its number, with the amount in money beside it.</p>
+  <div class="key" aria-label="Colour key">
+    <span><i style="background:var(--cost)"></i>Cost of making what is sold</span>
+    <span><i style="background:var(--rd)"></i>Research and development</span>
+    <span><i style="background:var(--sa)"></i>Selling, running the company, other</span>
+    <span><i style="background:var(--op)"></i>Operating profit (operating margin)</span>
+    <span><i style="background:var(--loss)"></i>Operating loss</span>
+  </div>
+  <div id="chart" role="img" aria-label="Two stacked bar charts of costs and operating profit as percent of sales"></div>
+  <footer>
+    <div>When SK hynix lost money (late 2022 to 2023), its costs rose above 100 and the loss shows as a red bar below zero.</div>
+    <div>SK hynix: company filings (Korean disclosure system, prospectus, US filings) and S&amp;P Global via stockanalysis.com, in trillion won. Nasdaq-100: the companies the QQQ fund held on October 2nd, 2026, each company's whole figures added up from its US filings, in billion dollars; costs a company does not report on a separate line (Amazon's technology spending, for example) sit in "other". Operating profit here is sales minus the three costs, so the parts add up to 100. As of October 22nd, 2026.</div>
+    <div>Data: <code>research/sk-hynix-quarterly-financials.csv</code>, <code>research/nasdaq100-quarterly-financials.csv</code></div>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+const DATA = {"hynix":[{"q":"2015 Q1","rev":4.82,"cost":2.53,"rd":0.39,"sa":0.31,"op":1.59},{"q":"2015 Q2","rev":4.64,"cost":2.52,"rd":0.41,"sa":0.33,"op":1.38},{"q":"2015 Q3","rev":4.92,"cost":2.8,"rd":0.41,"sa":0.34,"op":1.38},{"q":"2015 Q4","rev":4.42,"cost":2.67,"rd":0.41,"sa":0.35,"op":0.99},{"q":"2016 Q1","rev":3.66,"cost":2.34,"rd":0.42,"sa":0.34,"op":0.56},{"q":"2016 Q2","rev":3.94,"cost":2.69,"rd":0.45,"sa":0.35,"op":0.45},{"q":"2016 Q3","rev":4.24,"cost":2.79,"rd":0.41,"sa":0.32,"op":0.73},{"q":"2016 Q4","rev":5.36,"cost":2.97,"rd":0.47,"sa":0.39,"op":1.54},{"q":"2017 Q1","rev":6.29,"cost":2.98,"rd":0.45,"sa":0.39,"op":2.47},{"q":"2017 Q2","rev":6.69,"cost":2.86,"rd":0.42,"sa":0.37,"op":3.05},{"q":"2017 Q3","rev":8.1,"cost":3.4,"rd":0.52,"sa":0.44,"op":3.74},{"q":"2017 Q4","rev":9.03,"cost":3.46,"rd":0.59,"sa":0.52,"op":4.47},{"q":"2018 Q1","rev":8.72,"cost":3.38,"rd":0.51,"sa":0.46,"op":4.37},{"q":"2018 Q2","rev":10.37,"cost":3.76,"rd":0.52,"sa":0.52,"op":5.58},{"q":"2018 Q3","rev":11.42,"cost":3.87,"rd":0.56,"sa":0.52,"op":6.47},{"q":"2018 Q4","rev":9.94,"cost":4.16,"rd":0.69,"sa":0.65,"op":4.43},{"q":"2019 Q1","rev":6.77,"cost":4.09,"rd":0.65,"sa":0.66,"op":1.37},{"q":"2019 Q2","rev":6.45,"cost":4.43,"rd":0.71,"sa":0.67,"op":0.64},{"q":"2019 Q3","rev":6.84,"cost":5.02,"rd":0.71,"sa":0.63,"op":0.47},{"q":"2019 Q4","rev":6.93,"cost":5.27,"rd":0.78,"sa":0.64,"op":0.24},{"q":"2020 Q1","rev":7.2,"cost":5.01,"rd":0.76,"sa":0.64,"op":0.8},{"q":"2020 Q2","rev":8.61,"cost":5.26,"rd":0.78,"sa":0.61,"op":1.95},{"q":"2020 Q3","rev":8.13,"cost":5.29,"rd":0.83,"sa":0.71,"op":1.3},{"q":"2020 Q4","rev":7.97,"cost":5.54,"rd":0.74,"sa":0.72,"op":0.97},{"q":"2021 Q1","rev":8.49,"cost":5.77,"rd":0.79,"sa":0.62,"op":1.32},{"q":"2021 Q2","rev":10.32,"cost":5.98,"rd":0.91,"sa":0.74,"op":2.69},{"q":"2021 Q3","rev":11.8,"cost":5.97,"rd":0.91,"sa":0.75,"op":4.17},{"q":"2021 Q4","rev":12.38,"cost":6.32,"rd":0.95,"sa":0.88,"op":4.22},{"q":"2022 Q1","rev":12.16,"cost":6.75,"rd":1.13,"sa":1.41,"op":2.87},{"q":"2022 Q2","rev":13.81,"cost":7.47,"rd":1.12,"sa":1.02,"op":4.2},{"q":"2022 Q3","rev":10.98,"cost":7.12,"rd":1.11,"sa":1.09,"op":1.66},{"q":"2022 Q4","rev":7.67,"cost":7.65,"rd":1.11,"sa":0.82,"op":-1.91},{"q":"2023 Q1","rev":5.09,"cost":6.73,"rd":0.92,"sa":0.84,"op":-3.4},{"q":"2023 Q2","rev":7.31,"cost":8.48,"rd":0.89,"sa":0.81,"op":-2.88},{"q":"2023 Q3","rev":9.07,"cost":9.0,"rd":0.97,"sa":0.88,"op":-1.79},{"q":"2023 Q4","rev":11.31,"cost":9.08,"rd":0.97,"sa":0.91,"op":0.35},{"q":"2024 Q1","rev":12.43,"cost":7.63,"rd":1.0,"sa":0.9,"op":2.89},{"q":"2024 Q2","rev":16.42,"cost":8.93,"rd":1.06,"sa":0.96,"op":5.47},{"q":"2024 Q3","rev":17.57,"cost":8.4,"rd":1.11,"sa":1.04,"op":7.03},{"q":"2024 Q4","rev":19.77,"cost":9.4,"rd":1.26,"sa":1.02,"op":8.08},{"q":"2025 Q1","rev":17.64,"cost":7.54,"rd":1.47,"sa":1.19,"op":7.44},{"q":"2025 Q2","rev":22.23,"cost":10.25,"rd":1.48,"sa":1.29,"op":9.21},{"q":"2025 Q3","rev":24.45,"cost":10.42,"rd":1.52,"sa":1.12,"op":11.38},{"q":"2025 Q4","rev":32.83,"cost":10.25,"rd":2.0,"sa":1.41,"op":19.17},{"q":"2026 Q1","rev":52.58,"cost":10.9,"rd":2.45,"sa":1.62,"op":37.61},{"q":"2026 Q2","rev":79.32,"cost":13.33,"rd":3.37,"sa":2.08,"op":60.54}],"nasdaq":[{"q":"2015 Q1","rev":438.3,"cost":230.34,"rd":21.56,"sa":115.31,"op":71.09},{"q":"2015 Q2","rev":434.07,"cost":226.6,"rd":22.33,"sa":123.95,"op":61.19},{"q":"2015 Q3","rev":446.53,"cost":231.93,"rd":23.12,"sa":112.75,"op":78.73},{"q":"2015 Q4","rev":491.21,"cost":262.2,"rd":23.66,"sa":124.85,"op":80.5},{"q":"2016 Q1","rev":443.84,"cost":232.17,"rd":23.86,"sa":120.11,"op":67.7},{"q":"2016 Q2","rev":446.64,"cost":231.14,"rd":25.04,"sa":126.92,"op":63.54},{"q":"2016 Q3","rev":477.3,"cost":240.31,"rd":23.97,"sa":139.97,"op":73.05},{"q":"2016 Q4","rev":527.01,"cost":277.35,"rd":25.78,"sa":137.07,"op":86.81},{"q":"2017 Q1","rev":494.0,"cost":251.42,"rd":27.2,"sa":136.12,"op":79.26},{"q":"2017 Q2","rev":503.72,"cost":253.79,"rd":28.45,"sa":143.46,"op":78.02},{"q":"2017 Q3","rev":534.05,"cost":266.54,"rd":28.71,"sa":150.3,"op":88.5},{"q":"2017 Q4","rev":612.4,"cost":319.99,"rd":29.9,"sa":159.97,"op":102.54},{"q":"2018 Q1","rev":564.04,"cost":287.81,"rd":30.99,"sa":153.19,"op":92.05},{"q":"2018 Q2","rev":572.34,"cost":287.67,"rd":32.94,"sa":158.91,"op":92.82},{"q":"2018 Q3","rev":602.37,"cost":296.27,"rd":33.82,"sa":165.55,"op":106.73},{"q":"2018 Q4","rev":664.06,"cost":339.74,"rd":35.53,"sa":180.23,"op":108.56},{"q":"2019 Q1","rev":599.96,"cost":297.72,"rd":35.22,"sa":178.54,"op":88.48},{"q":"2019 Q2","rev":620.85,"cost":304.82,"rd":37.59,"sa":180.05,"op":98.39},{"q":"2019 Q3","rev":647.17,"cost":319.97,"rd":42.01,"sa":182.87,"op":102.32},{"q":"2019 Q4","rev":717.1,"cost":366.97,"rd":41.07,"sa":195.37,"op":113.69},{"q":"2020 Q1","rev":650.75,"cost":329.55,"rd":40.16,"sa":202.14,"op":78.9},{"q":"2020 Q2","rev":663.47,"cost":339.72,"rd":42.02,"sa":196.52,"op":85.21},{"q":"2020 Q3","rev":720.35,"cost":358.42,"rd":43.11,"sa":203.33,"op":115.49},{"q":"2020 Q4","rev":825.61,"cost":431.79,"rd":46.97,"sa":206.56,"op":140.29},{"q":"2021 Q1","rev":803.96,"cost":397.66,"rd":45.86,"sa":214.12,"op":146.32},{"q":"2021 Q2","rev":837.79,"cost":403.82,"rd":50.03,"sa":225.48,"op":158.46},{"q":"2021 Q3","rev":863.3,"cost":415.48,"rd":50.64,"sa":230.22,"op":166.96},{"q":"2021 Q4","rev":964.32,"cost":476.72,"rd":54.66,"sa":255.42,"op":177.52},{"q":"2022 Q1","rev":904.08,"cost":438.46,"rd":56.85,"sa":243.82,"op":164.95},{"q":"2022 Q2","rev":915.93,"cost":444.83,"rd":61.03,"sa":259.66,"op":150.41},{"q":"2022 Q3","rev":943.33,"cost":463.43,"rd":62.93,"sa":275.65,"op":141.32},{"q":"2022 Q4","rev":1003.75,"cost":505.25,"rd":65.58,"sa":284.43,"op":148.49},{"q":"2023 Q1","rev":940.91,"cost":459.97,"rd":66.07,"sa":265.51,"op":149.36},{"q":"2023 Q2","rev":960.56,"cost":457.5,"rd":64.76,"sa":269.5,"op":168.8},{"q":"2023 Q3","rev":1008.57,"cost":480.11,"rd":66.78,"sa":270.08,"op":191.6},{"q":"2023 Q4","rev":1102.7,"cost":535.73,"rd":71.55,"sa":291.61,"op":203.81},{"q":"2024 Q1","rev":1031.15,"cost":485.21,"rd":73.15,"sa":281.26,"op":191.53},{"q":"2024 Q2","rev":1061.19,"cost":493.79,"rd":74.31,"sa":287.27,"op":205.82},{"q":"2024 Q3","rev":1119.53,"cost":526.14,"rd":76.24,"sa":292.74,"op":224.41},{"q":"2024 Q4","rev":1219.46,"cost":575.06,"rd":80.45,"sa":305.22,"op":258.73},{"q":"2025 Q1","rev":1118.75,"cost":523.5,"rd":81.14,"sa":289.49,"op":224.62},{"q":"2025 Q2","rev":1188.1,"cost":550.71,"rd":87.79,"sa":285.25,"op":264.35},{"q":"2025 Q3","rev":1260.47,"cost":577.25,"rd":89.97,"sa":311.53,"op":281.72},{"q":"2025 Q4","rev":1391.49,"cost":637.03,"rd":100.11,"sa":354.6,"op":299.75},{"q":"2026 Q1","rev":1342.75,"cost":585.08,"rd":100.32,"sa":335.68,"op":321.67},{"q":"2026 Q2","rev":1430.05,"cost":622.43,"rd":113.37,"sa":335.66,"op":358.59}]};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function traces(rows, axis, unit) {
+  const q = rows.map(r => r.q);
+  const pct = k => rows.map(r => 100 * r[k] / r.rev);
+  const money = k => rows.map(r => r[k]);
+  const part = (k, name, color, show) => ({
+    type: "bar", x: q, y: pct(k), name, marker: { color }, xaxis: "x", yaxis: axis, showlegend: false,
+    customdata: money(k).map((m, i) => [m, rows[i].rev]),
+    hovertemplate: `<b>%{x}</b><br>${name}: <b>%{y:.1f}%</b> of sales<br>%{customdata[0]:,.2f} of %{customdata[1]:,.2f} ${unit}<extra></extra>`
+  });
+  const op = rows.map(r => 100 * r.op / r.rev);
+  const opTrace = (pos) => ({
+    type: "bar", x: q, y: op.map(v => (pos ? Math.max(v, 0) : Math.min(v, 0))), xaxis: "x", yaxis: axis, showlegend: false,
+    name: pos ? "Operating profit" : "Operating loss", marker: { color: pos ? css("--op") : css("--loss") },
+    customdata: rows.map(r => [r.op, r.rev, 100 * r.op / r.rev]),
+    hovertemplate: `<b>%{x}</b><br>${pos ? "Operating profit" : "Operating loss"}: <b>%{customdata[2]:.1f}%</b> of sales<br>%{customdata[0]:,.2f} of %{customdata[1]:,.2f} ${unit}<extra></extra>`
+  });
+  return [part("cost", "Cost of making what is sold", css("--cost")), part("rd", "Research and development", css("--rd")),
+          part("sa", "Selling, running the company, other", css("--sa")), opTrace(true), opTrace(false)];
+}
+function draw() {
+  const ink = css("--ink"), muted = css("--muted"), grid = css("--grid"), surface = css("--surface");
+  const font = { family: "IBM Plex Sans, system-ui, sans-serif", color: ink, size: 12 };
+  const yax = (domain, range, title) => ({ domain, range, title: { text: title, font: { size: 12, color: muted } },
+    gridcolor: grid, zerolinecolor: muted, ticksuffix: "%", tickfont: { color: muted }, fixedrange: true });
+  const data = traces(DATA.hynix, "y", "trillion won").concat(traces(DATA.nasdaq, "y2", "billion dollars"));
+  const layout = {
+    barmode: "relative", bargap: 0.18, paper_bgcolor: surface, plot_bgcolor: surface, font,
+    margin: { l: 56, r: 14, t: 34, b: 44 }, hovermode: "closest",
+    hoverlabel: { bgcolor: surface, bordercolor: muted, font: { color: ink, family: font.family } },
+    xaxis: { anchor: "y2", tickangle: 0, tickfont: { color: muted }, fixedrange: true,
+      tickvals: DATA.hynix.filter(r => r.q.endsWith("Q1")).map(r => r.q), ticktext: DATA.hynix.filter(r => r.q.endsWith("Q1")).map(r => r.q.slice(0, 4)) },
+    yaxis: yax([0.55, 1], [-75, 175], "percent of sales"),
+    yaxis2: yax([0, 0.43], [0, 105], "percent of sales"),
+    shapes: [0.55, 0].map((y0, i) => ({ type: "line", xref: "paper", x0: 0, x1: 1, yref: i ? "y2" : "y", y0: 100, y1: 100,
+      line: { color: muted, width: 1, dash: "dash" } })),
+    annotations: [
+      { text: "<b>SK hynix</b>  (trillion won)", xref: "paper", yref: "paper", x: 0, y: 1.035, xanchor: "left", showarrow: false, font: { size: 14, color: ink } },
+      { text: "<b>Nasdaq-100 companies combined</b>  (billion dollars)", xref: "paper", yref: "paper", x: 0, y: 0.465, xanchor: "left", showarrow: false, font: { size: 14, color: ink } }
+    ]
+  };
+  Plotly.react("chart", data, layout, { responsive: true, displayModeBar: false });
+}
+draw();
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw); } catch (e) {}
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>

@@ -1,0 +1,430 @@
+<style id="figure-style">/* figure-style v2: tools/figure_style.py, one look for every figure's tooltips */
+:root { --fs-tip-bg: #ffffff; --fs-tip-ink: #1d2228; --fs-tip-line: #5d6670; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; } }
+:root[data-theme="dark"] { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; }
+.js-plotly-plot .hoverlayer .hovertext > path,
+.js-plotly-plot .hoverlayer .axistext > path { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .hovertext text,
+.js-plotly-plot .hoverlayer .axistext text { fill: var(--fs-tip-ink) !important; }
+.js-plotly-plot .hoverlayer .legend rect.bg { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .legend text { fill: var(--fs-tip-ink) !important; }
+</style>
+<script id="figure-tips">/* figure-tips v1: tools/figure_style.py, a tooltip shows only what differs among the points drawn (framework-design section 84) */
+(function () {
+  if (window.__figTips) return; window.__figTips = true;
+  var ORIG = typeof WeakMap === "function" ? new WeakMap() : null, MINE = ORIG ? new WeakMap() : null, busy = false;
+  var TOK = /%\{([^\s%{}:]*)(:[^}]*)?\}/g;
+  function get(v, i) { return Array.isArray(v) ? v[i] : v; }
+  function npts(t) { var n = 0; ["x", "y", "customdata", "text", "hovertext", "lat", "z"].forEach(function (k) { if (Array.isArray(t[k]) && t[k].length > n) n = t[k].length; });
+    if (Array.isArray(t.hovertemplate) && t.hovertemplate.length > n) n = t.hovertemplate.length; return n; }
+  function drawn(t) { return t && /^(scatter|scattergl|bar)?$/.test(t.type || "") && t.visible !== false && t.visible !== "legendonly" && !/^(skip|none)$/.test(t.hoverinfo || ""); }
+  function resolve(t, i, s) {   /* fill the per-point parts we can read here; a formatted or coordinate field stays a token (it varies) */
+    return String(s).replace(TOK, function (m, path, fmt) {
+      if (fmt) return m;
+      var mm = /^(customdata|text|hovertext|meta)(?:\[(\d+)\])?$/.exec(path); if (!mm) return m;
+      var v = mm[1] === "meta" ? t.meta : get(t[mm[1]], i); if (mm[2] !== undefined) v = v == null ? v : v[+mm[2]];
+      if (v == null || typeof v === "object") return m;
+      return String(v).replace(/%\{/g, "%&#123;"); });
+  }
+  function split(body) {   /* items: lines at <br>, then ", " outside parentheses, tags and tokens */
+    return body.split(/<br\s*\/?>/i).map(function (line) {
+      var out = [], d = 0, tag = 0, tok = 0, cur = "";
+      for (var k = 0; k < line.length; k++) { var c = line[k];
+        if (c === "%" && line[k + 1] === "{") tok++; else if (c === "}" && tok) tok--;
+        else if (c === "(") d++; else if (c === ")" && d) d--;
+        else if (c === "<") { var close = line[k + 1] === "/", nm = /^<\/?(\w+)/.exec(line.slice(k)); if (nm && /^(b|i|em|strong|span|sub|sup|a)$/i.test(nm[1])) tag += close ? -1 : 1; if (tag < 0) tag = 0; }
+        if (c === "," && line[k + 1] === " " && !d && !tag && !tok) { out.push(cur); cur = ""; k++; continue; }
+        cur += c; }
+      out.push(cur); return out; });
+  }
+  function tip(t, i) {   /* the tooltip of point i as [lines of items, extra or null], or null when it is not ours to read */
+    var s;
+    if (t.hovertemplate != null && t.hovertemplate !== "") s = get(t.hovertemplate, i);
+    else if (t.hoverinfo === "text") { s = get(t.hovertext, i); if (s == null) s = get(t.text, i); if (s == null) return null; s = String(s).replace(/%\{/g, "%&#123;") + "<extra></extra>"; }
+    else return null;
+    if (s == null) return null;
+    s = resolve(t, i, s);
+    var ex = null, m = /<extra>([\s\S]*?)<\/extra>/i.exec(s);
+    if (m) { ex = m[1]; s = s.slice(0, m.index) + s.slice(m.index + m[0].length); }
+    return [split(s), ex];
+  }
+  function remember(t) {
+    if (!ORIG) return;
+    var o = ORIG.get(t), w = MINE.get(t);
+    if (!o || !w || w.ht !== t.hovertemplate) { o = { ht: t.hovertemplate }; ORIG.set(t, o); }
+    else t.hovertemplate = o.ht;
+  }
+  function pass(data) {   /* returns the new hovertemplates per trace index ({} when nothing is cut) */
+    var T = [], total = 0, count = {}, exs = {}, nex = 0, out = {};
+    (data || []).forEach(function (t, ti) { if (!t || typeof t !== "object") return; remember(t); if (!drawn(t)) return;
+      var n = npts(t) || 1, P = [];
+      for (var i = 0; i < n; i++) { var q = tip(t, i); if (!q) { P = null; break; } P.push(q); }
+      if (!P) return;
+      T.push([ti, t, P]);
+      P.forEach(function (q) { total++; var seen = {};
+        q[0].forEach(function (line) { line.forEach(function (it) { var k = it.trim(); if (k && !seen[k]) { seen[k] = 1; count[k] = (count[k] || 0) + 1; } }); });
+        if (q[1]) { exs[q[1]] = 1; nex++; } }); });
+    if (total < 2) return out;
+    var exConst = nex === total && Object.keys(exs).length === 1;
+    function cut(it) { var k = it.trim(); return k && count[k] === total && !/%\{/.test(k) && !/:\s*(<\/\w+>\s*)*$/.test(k); }   /* a heading ending in ":" names the value after it: kept */
+    T.forEach(function (r) { var ti = r[0], t = r[1], P = r[2], any = false;
+      var H = P.map(function (q) {
+        var lines = q[0].map(function (line) { var keep = line.filter(function (it) { if (cut(it)) { any = true; return false; } return true; }); return keep.join(", "); })
+                        .filter(function (l, j, a) { return l.trim() !== "" || (a.length === 1); });
+        if (!lines.length || !lines.join("").trim()) lines = [q[0][0].join(", ")];
+        var ex = q[1] == null ? "" : "<extra>" + (exConst ? "" : q[1]) + "</extra>";
+        if (q[1] != null && exConst && q[1] !== "") any = true;
+        return lines.join("<br>") + (q[1] == null ? "" : ex); });
+      if (!any) return;
+      out[ti] = H.every(function (h) { return h === H[0]; }) ? H[0] : H; });
+    return out;
+  }
+  function applyTo(data) {
+    var o = pass(data);
+    Object.keys(o).forEach(function (ti) { var t = data[ti]; t.hovertemplate = o[ti]; if (MINE) MINE.set(t, { ht: t.hovertemplate }); });
+  }
+  function hook(gd, P) {
+    if (!gd || gd.__figTipsOn || typeof gd.on !== "function") return; gd.__figTipsOn = true;
+    gd.on("plotly_restyle", function (ev) { if (busy) return; var e = ev && ev[0]; if (!e || !("visible" in e)) return;
+      busy = true; try { var d = gd.data || [], before = d.map(function (t) { return t.hovertemplate; }); applyTo(d);
+        var idx = [], ht = []; d.forEach(function (t, i) { if (t.hovertemplate !== before[i]) { idx.push(i); ht.push(t.hovertemplate); } });
+        if (idx.length) P.__figOrig.restyle(gd, { hovertemplate: ht }, idx); } catch (err) {} busy = false; });
+  }
+  function wrap(P) {
+    if (!P || P.__figOrig) return P;
+    var orig = { newPlot: P.newPlot, react: P.react, restyle: P.restyle }; P.__figOrig = orig;
+    ["newPlot", "react"].forEach(function (k) { if (typeof orig[k] !== "function") return;
+      P[k] = function (gd, data, layout, config) {
+        var node = typeof gd === "string" ? document.getElementById(gd) : gd;
+        var d = data && !Array.isArray(data) && data.data ? data.data : data;
+        try { if (Array.isArray(d)) applyTo(d); } catch (err) {}
+        var r = orig[k].apply(P, arguments);
+        try { hook(node, P); } catch (err) {}
+        return r; }; });
+    return P;
+  }
+  if (window.Plotly) wrap(window.Plotly);
+  else { var store; try { Object.defineProperty(window, "Plotly", { configurable: true, enumerable: true, get: function () { return store; }, set: function (v) { store = wrap(v); } }); } catch (err) {} }
+  window.__figTipsPass = pass;
+})();
+</script>
+<title>DRAM revenue share by maker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* Layout: a column. Three lines, a dated note, the chart with its copy button, then the prose. */
+:root {
+  --bg: #f7f7f4; --surface: #ffffff; --ink: #1d2228; --muted: #5d6670; --grid: #e2e4e0; --rule: #c9ccc6; --chip: #eceee9; --focus: #1f6fd1;
+  --c-total: #1d2228; --c-samsung: #0b8fa6; --c-hynix: #c2255c; --c-micron: #2a6fdb; --c-cxmt: #d9822b; --c-nanya: #2e8b57; --c-winbond: #8a3fb8; --c-alt: #7a6a5c;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31; --focus: #5b9cf0;
+  --c-total: #e8eaec; --c-samsung: #4fd0e6; --c-hynix: #f06595; --c-micron: #5b9cf0; --c-cxmt: #f0a830; --c-nanya: #5cc48a; --c-winbond: #c08ae8; --c-alt: #b8a898; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31; --focus: #5b9cf0;
+  --c-total: #e8eaec; --c-samsung: #4fd0e6; --c-hynix: #f06595; --c-micron: #5b9cf0; --c-cxmt: #f0a830; --c-nanya: #5cc48a; --c-winbond: #c08ae8; --c-alt: #b8a898; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 32px; }
+main { max-width: 1100px; margin: 0 auto; display: grid; gap: 14px; }
+[hidden] { display: none !important; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 3.4vw, 30px); line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 20px; margin: 14px 0 0; }
+h3 { font-family: var(--font-display); font-weight: 600; font-size: 16px; margin: 6px 0 0; }
+p { margin: 0; max-width: 78ch; color: var(--muted); }
+.three { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; max-width: 90ch; }
+.three li { color: var(--ink); }
+.three b { font-weight: 600; }
+.tool { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tool .tl { font-size: 13px; color: var(--muted); }
+.tool button, .chips button { font: 600 13px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule);
+  border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chips button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.tool button:focus-visible, .chips button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.copymsg { font-size: 13px; color: var(--muted); }
+.chartbox { position: relative; width: 100%; aspect-ratio: 2.1 / 1; min-height: 240px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.chart { position: absolute; inset: 0; min-width: 0; }
+/* Phone held upright: a taller box so the legend and the lines both fit. Phone held sideways: the chart fills the screen height. */
+@media (max-width: 600px) { .chartbox { aspect-ratio: 1 / 1.3; } }
+@media (orientation: landscape) and (max-height: 520px) { .chartbox { aspect-ratio: auto; height: calc(100vh - 16px); min-height: 300px; } }
+.reading { font-size: 14px; }
+.dated { font-size: 13.5px; color: var(--ink); border-left: 3px solid var(--rule); padding-left: 10px; }
+.reading b { color: var(--ink); font-weight: 600; }
+ul.notes, ol.notes { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 84ch; color: var(--muted); }
+ul.notes b, ol.notes b { color: var(--ink); font-weight: 600; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13.5px; min-width: 520px; background: var(--surface); border: 1px solid var(--rule); }
+th, td { padding: 5px 10px; border-bottom: 1px solid var(--grid); text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
+td { font-family: var(--font-data); font-size: 12.5px; }
+a { color: var(--ink); text-underline-offset: 2px; word-break: break-word; }
+footer { font-size: 12.5px; color: var(--muted); max-width: 90ch; }
+#ov { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.72); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+#ov.show { display: flex; }
+#ov img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 6px; background: var(--surface); object-fit: contain; }
+#ov p { color: #fff; text-align: center; max-width: none; margin: 0; }
+#ov button { font: 600 14px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule); border-radius: 999px; padding: 8px 20px; cursor: pointer; }
+</style>
+
+<main>
+  <h1>DRAM revenue share by maker</h1>
+  <ul class="three">
+    <li><b>The question:</b> which makers take the money spent on DRAM (dynamic random-access memory, all of it, high-bandwidth memory included), and is a new maker, CXMT, taking a growing slice?</li>
+    <li><b>Why it matters:</b> supply added by a fast-growing rival is what ended past memory booms, and a maker's share of the dollars shows whose prices rose most.</li>
+    <li><b>What it decides:</b> nothing by itself; it feeds the watch list of the SK hynix call in the ledger.</li>
+  </ul>
+  <p class="dated"><b>October 25th, 2026:</b> the index of DRAM gigabytes sold that was the first chart on this page was removed at Tomer's request: the Dashboard draws the same index from the same data, in its group "Units sold" (<a href="https://claude.ai/artifact/TVUTHpBF91QZM4Jq8RZn1k" rel="noopener">Dashboard</a>). This page now holds only the revenue shares.</p>
+
+  <div class="tool" role="group" aria-label="Chart tools">
+    <button id="copy2" type="button">Copy the chart as PNG</button><span class="copymsg" id="msg2" role="status" aria-live="polite"></span>
+  </div>
+  <div class="chartbox" id="box2"><div class="chart" id="chart2" role="img" aria-label="Line chart of each maker's share of the DRAM market in percent"></div></div>
+  <p class="reading" id="read2"></p>
+
+  <div id="ov" role="dialog" aria-modal="true" aria-label="Chart picture">
+    <img id="ovimg" alt="The chart as a picture">
+    <p>Press and hold, or right-click, the picture to copy or save it</p>
+    <button id="ovclose" type="button">Close</button>
+  </div>
+
+  <h2>About this chart</h2>
+  <ul class="notes">
+    <li><b>Why it is here.</b> On October 24th, 2026 the question put to research was how many gigabytes of DRAM each maker sells and what share of the market each holds. No maker, and no tracker in anything free, publishes gigabytes by maker, so the part that could be drawn is the share of DRAM revenue, which the trackers publish every quarter. It answers two things the SK hynix call watches: whether a rival is growing fast enough to add supply that ends the boom (the ledger's watch list: new factory announcements), and whose prices are rising most.</li>
+    <li><b>What it measures.</b> Revenue share: a maker's DRAM revenue in one quarter divided by the DRAM revenue of all makers in that quarter, as estimated by a market-research firm (TrendForce, of Taipei, or Counterpoint). It is a share of the dollars, not of the gigabytes (see "Revenue share is not bit share" below).</li>
+    <li><b>One quarter a year.</b> Each point is one quarter: the fourth quarter of its year, except 2014 and 2026, which are second quarters (the only quarter found for 2014; the latest published for 2026). The hover names the quarter. No yearly tables were found, and nothing at all for 2016, 2017, 2019 or 2021.</li>
+    <li><b>The marker's shape is the maker.</b> Circle: Samsung. Square: SK hynix. Diamond: Micron. Triangle: CXMT. Pentagon: Nanya. Hexagon: Winbond. The shape repeats the colour, so the lines can be told apart on a grey print or by a colour-blind reader.</li>
+    <li><b>Filled or hollow: how the number was obtained.</b> A filled marker is a figure read directly in a table the tracker published (on its own site, or on a trade site that printed the table), with revenue named as the basis. A hollow marker is one of three weaker cases: (a) computed by us, as in the fourth quarter of 2024, when TrendForce stated only SK hynix's 36.6 percent and each other maker's share is its stated revenue divided by the total that 36.6 implies (10.46 / 0.366 = 28.58 billion dollars); (b) known only from a search summary of a news article whose page was not read (the fourth quarter of 2020); (c) the source did not say whether the share is of revenue or of gigabytes (the second quarter of 2014).</li>
+    <li><b>Solid or dashed: whether the line between two points can be trusted.</b> A segment is solid only when both of its ends are filled and the two years are consecutive. It is dashed when either end is hollow, or when years are missing in between (2015 to 2018, 2018 to 2020, 2020 to 2022): what happened in those years is not known, and the straight line is only a guide for the eye.</li>
+    <li><b>Where the data came from.</b> 2014 to 2024: TrendForce's quarterly press releases (DRAMeXchange is its price service), read on its own site or as printed by Evertiq and Asia Economy. 2025 and 2026: Counterpoint's quarterly table (its page of September 2nd, 2026, read in full), used for those years instead of TrendForce's because it lists CXMT (Winbond's 2025 point is TrendForce's, computed by us, because Counterpoint does not list Winbond). Every figure, quarter by quarter, is in the table below, with the links under Sources.</li>
+    <li><b>How reliable it is.</b> Good for Samsung, SK hynix and Micron, to within one or two points: a listed maker reports its own DRAM revenue, so the tracker's own work is mostly the total. Two trackers agree for the same quarter within one or two points (the second quarter of 2026: SK hynix 25 at Counterpoint against 24.9 at TrendForce; Samsung 38 against 39.4), and the 29.1 percent that IDC gives SK hynix for the first quarter of 2026, quoted in SK hynix's own prospectus, matches Counterpoint's 29. Weaker for CXMT: it does not report quarterly results the way the listed makers do, so its quarterly revenue in these tables is the trackers' estimate, and TrendForce's tables before 2025 left it out, which makes the other makers' shares before 2025 a few points too high (CXMT was about 3 percent in the first quarter of 2025, Reuters through a summary). The switch from TrendForce to Counterpoint in 2025 can move a line by a point or two by itself. So read a move of less than about two points as noise, and the hollow points as the weakest.</li>
+    <li><b>Why it is interesting.</b> Two things. (1) <b>CXMT</b>, the Chinese maker, was not in the tables before 2025, was about 3 percent in the first quarter of 2025 and 10 percent in the second quarter of 2026. Growth that fast is added supply, the thing that ended past memory booms; its report on October 31st is in the ledger's results calendar. (2) <b>SK hynix lost share while its DRAM dollars more than doubled.</b> On TrendForce's own figures for October to December 2025 and April to June 2026 (industry DRAM revenue 53.58, then 154.73 billion dollars a quarter; SK hynix's share 32.1, then 24.9 percent), SK hynix's DRAM revenue grew 2.24 times, Samsung's 3.16 times and Micron's 3.0 times, against 2.89 times for the industry. In the 2026 price surge, the rivals' dollars grew faster. Why is not established. Two candidates, neither checked: the surge was in conventional DRAM (all DRAM except high-bandwidth memory), repriced monthly, while part of SK hynix's sales is high-bandwidth memory on prices set in advance; and Samsung has taken share in high-bandwidth memory itself (Counterpoint: SK hynix's share of its revenue 64 percent in the second quarter of 2025, 50 in the second quarter of 2026; Samsung's 15, then 33). If the first is the reason, the same mix that held SK hynix back on the way up would soften a fall in conventional DRAM prices on the way down, which is the input on the edge of the call.</li>
+  </ul>
+
+  <h2>Revenue share is not bit share</h2>
+  <ul class="notes">
+    <li>Revenue share is each maker's slice of the dollars; bit share is its slice of the gigabytes. They differ because memory sells at different prices per gigabyte: high-bandwidth memory (HBM, the stacked chips next to AI processors) sells for more than five times the price per gigabyte of conventional DRAM (all DRAM except high-bandwidth memory), so a maker heavy in HBM has a bigger share of dollars than of gigabytes (HBM was about 5 percent of bits and 20 percent of revenue in 2024). A maker that sells cheap, older parts, as CXMT largely does, has the opposite. I found no bit share by maker.</li>
+  </ul>
+
+  <h2>Revenue shares found, by period (percent)</h2>
+  <div class="tablewrap"><table id="tab"></table></div>
+
+  <h2>Sources</h2>
+  <ul class="notes" id="src"></ul>
+
+  <h2>Not found</h2>
+  <p>Bit share (share of gigabytes) by maker from a named tracker. Revenue shares for 2016, 2017, 2019 and 2021. CXMT before 2025. Yearly, rather than quarterly, revenue shares. Details and labels: <code>research/dram-output-by-maker.md</code> (section 4) and <code>research/dram-output-by-maker.csv</code>.</p>
+  <footer>Revenue shares compiled October 24th, 2026 from the trackers' published tables; this explanation added, and the gigabytes index moved to the Dashboard, October 25th, 2026. Labels used in the files: disclosed, estimate, projection, speculation, search-summary. Not investment advice; a supply-side input to the SK hynix question only.</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// ---------------- data ----------------
+// The chart: [year, percent, flagged, period and source]. flagged = derived by me, search summary only, basis not stated: hollow marker, dashed neighbours.
+const REV = {
+  samsung: { name: "Samsung", sym: "circle", col: "--c-samsung", pts: [
+    [2014, 39, 1, "2Q14, TrendForce (basis not stated)"], [2015, 46.4, 0, "4Q15, DRAMeXchange"], [2018, 41.3, 0, "4Q18, DRAMeXchange"], [2020, 42.1, 1, "4Q20, TrendForce via a news summary"],
+    [2022, 45.1, 0, "4Q22, TrendForce"], [2023, 45.5, 0, "4Q23, TrendForce"], [2024, 39.4, 1, "4Q24, TrendForce; derived: 11.25 / 28.58"], [2025, 36, 0, "4Q25, Counterpoint"], [2026, 38, 0, "2Q26, Counterpoint"]] },
+  hynix: { name: "SK hynix", sym: "square", col: "--c-hynix", pts: [
+    [2014, 27, 1, "2Q14, TrendForce (basis not stated)"], [2015, 27.9, 0, "4Q15, DRAMeXchange"], [2018, 31.2, 0, "4Q18, DRAMeXchange"], [2020, 29.5, 1, "4Q20, TrendForce via a news summary"],
+    [2022, 27.7, 0, "4Q22, TrendForce"], [2023, 31.8, 0, "4Q23, TrendForce"], [2024, 36.6, 0, "4Q24, TrendForce"], [2025, 32, 0, "4Q25, Counterpoint"], [2026, 25, 0, "2Q26, Counterpoint"]] },
+  micron: { name: "Micron", sym: "diamond", col: "--c-micron", pts: [
+    [2014, 26, 1, "2Q14, TrendForce (about 26; basis not stated)"], [2015, 18.9, 0, "4Q15, DRAMeXchange"], [2018, 23.5, 0, "4Q18, DRAMeXchange"], [2020, 23.0, 1, "4Q20, TrendForce via a news summary"],
+    [2022, 23.0, 0, "4Q22, TrendForce"], [2023, 19.2, 0, "4Q23, TrendForce"], [2024, 22.4, 1, "4Q24, TrendForce; derived: 6.4 / 28.58"], [2025, 22, 0, "4Q25, Counterpoint"], [2026, 24, 0, "2Q26, Counterpoint"]] },
+  cxmt: { name: "CXMT", sym: "triangle-up", col: "--c-cxmt", pts: [
+    [2025, 8, 0, "4Q25, Counterpoint"], [2026, 10, 0, "2Q26, Counterpoint"]] },
+  nanya: { name: "Nanya", sym: "pentagon", col: "--c-nanya", pts: [
+    [2020, 2.9, 1, "4Q20, TrendForce via a news summary"], [2022, 2.1, 0, "4Q22, TrendForce"], [2023, 1.6, 0, "4Q23, TrendForce"], [2024, 0.7, 1, "4Q24, TrendForce; derived: 0.203 / 28.58"], [2025, 2, 0, "4Q25, Counterpoint"], [2026, 2, 0, "2Q26, Counterpoint"]] },
+  winbond: { name: "Winbond", sym: "hexagon", col: "--c-winbond", pts: [
+    [2022, 0.8, 0, "4Q22, TrendForce"], [2023, 0.8, 0, "4Q23, TrendForce"], [2024, 0.4, 1, "4Q24, TrendForce; derived: 0.119 / 28.58"], [2025, 0.6, 1, "4Q25, TrendForce; derived: 0.297 / 53.58"]] }
+};
+const ORDER = ["samsung", "hynix", "micron", "cxmt", "nanya", "winbond"];
+
+// ---------------- helpers ----------------
+function base() {
+  return { ink: css("--ink"), muted: css("--muted"), surface: css("--surface"), grid: css("--grid"), rule: css("--rule"),
+    font: { family: "IBM Plex Sans, system-ui, sans-serif", color: css("--ink"), size: 12 } };
+}
+function wrapTitle(t, room, fs) {
+  const cw = fs * 0.54, per = Math.max(10, Math.floor(room / cw)), words = t.split(" "), lines = [];
+  let cur = "";
+  for (const w of words) { if ((cur + " " + w).trim().length > per && cur) { lines.push(cur); cur = w; } else cur = (cur + " " + w).trim(); }
+  if (cur) lines.push(cur);
+  const n = lines.length;
+  if (n > 1) { // balance: re-wrap to the shortest width that keeps the same line count
+    let lo = Math.ceil(t.length / n), best = lines;
+    for (let p = lo; p <= per; p++) {
+      const L = []; let c = "";
+      for (const w of words) { if ((c + " " + w).trim().length > p && c) { L.push(c); c = w; } else c = (c + " " + w).trim(); }
+      if (c) L.push(c);
+      if (L.length === n) { best = L; break; }
+    }
+    return { text: best.join("<br>"), lines: n };
+  }
+  return { text: lines.join("<br>"), lines: 1 };
+}
+// How many legend rows a list of labels needs in a given width.
+function legendRows(names, room, fs) {
+  let rows = 1, x = 0;
+  for (const s of names) {
+    const w = 34 + s.length * fs * 0.56 + 10;
+    if (x + w > room && x > 0) { rows++; x = 0; }
+    x += w;
+  }
+  return rows;
+}
+function fmt(v) { return (Math.round(v * 10) / 10).toString(); }
+
+// ---------------- figures ----------------
+function frame(B, W, H, k, titleText, names, exporting) {
+  const fs = { title: 15 * k, leg: 11.5 * k, tick: 11 * k, axis: 12 * k };
+  const wt = wrapTitle(titleText, W - 16 * k, fs.title);
+  const titleH = wt.lines * fs.title * 1.25 + 8 * k;
+  const legRows = legendRows(names, W - 16 * k, fs.leg);
+  const legH = legRows * Math.max(fs.leg * 1.42, 19) + 6 * k;
+  const bottomAxis = fs.tick * 1.5 + fs.axis * 1.5 + 6 * k;
+  const L = Math.round(48 * k), R = Math.round(14 * k);
+  const layout = { paper_bgcolor: B.surface, plot_bgcolor: B.surface, font: Object.assign({}, B.font, { size: fs.tick }), hovermode: "closest", autosize: true, showlegend: true,
+    title: { text: wt.text, x: 8 * k / W, xanchor: "left", xref: "container", y: 1 - (wt.lines * fs.title * 1.25 / 2 + 6 * k) / H, yanchor: "middle", yref: "container",
+      font: { size: fs.title, color: B.ink, family: B.font.family } },
+    margin: { l: L, r: R, t: Math.round(titleH + 10 * k), b: Math.round(bottomAxis + legH + 2 * k), pad: 0 },
+    legend: { orientation: "h", x: 8 * k / W, xanchor: "left", xref: "container", y: 0, yref: "container", yanchor: "bottom", font: { size: fs.leg, color: B.ink }, tracegroupgap: 0, itemwidth: 30, itemclick: false, itemdoubleclick: false },
+    hoverlabel: { bgcolor: B.surface, bordercolor: B.muted || B.rule, font: { color: B.ink, family: B.font.family } } };
+  return { fs, layout, W, k };
+}
+
+// Splits a maker's points into line segments: solid when both ends are plain and the years are consecutive.
+function segments(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const solid = !a[2] && !b[2] && b[0] - a[0] === 1;
+    out.push({ x: [a[0], b[0]], y: [a[1], b[1]], solid });
+  }
+  return out;
+}
+
+function figure2(W, H, exporting, k) {
+  const B = base();
+  if (exporting) B.font = Object.assign({}, B.font, { family: "Helvetica, Arial, sans-serif" });
+  const lw = k < 0.8 ? 1.4 : 2, mk = Math.max(5.5, 7.5 * Math.min(k, 1.3));
+  const data = [];
+  let names = [], title;
+  const narrow = W < 560;
+  {
+    for (const key of ORDER) {
+      const m = REV[key], col = css(m.col), last = m.pts[m.pts.length - 1];
+      const label = `${m.name} ${fmt(last[1])}%`;
+      names.push(label);
+    }
+    title = "Share of DRAM revenue by maker, percent: one quarter a year, 2014 to 2026 (solid: read from the vendor's table; dashed: derived, summarised or gapped)";
+    const f = frame(B, W, H, k, title, names, exporting);
+    ORDER.forEach((key, idx) => {
+      const m = REV[key], col = css(m.col);
+      segments(m.pts).forEach(s => data.push({ type: "scatter", mode: "lines", x: s.x, y: s.y, line: { color: col, width: lw, dash: s.solid ? "solid" : "dash" }, hoverinfo: "skip", showlegend: false }));
+      data.push({ type: "scatter", mode: "markers", name: names[idx], x: m.pts.map(p => p[0]), y: m.pts.map(p => p[1]),
+        marker: { color: col, size: mk, symbol: m.pts.map(p => p[2] ? m.sym + "-open" : m.sym), line: { color: col, width: 1.6 } },
+        hovertemplate: m.pts.map(p => `<b>${m.name}</b>: ${fmt(p[1])}% of revenue<br>${p[3]}${p[2] ? "<br>(hollow: derived, summarised or basis not stated)" : ""}<extra></extra>`) });
+    });
+    Object.assign(f.layout, {
+      xaxis: { range: [2013.6, 2026.5], tickmode: "linear", tick0: 2014, dtick: narrow ? 2 : 1, gridcolor: B.grid, tickfont: { color: B.muted, size: f.fs.tick }, zeroline: false,
+        title: { text: "Year (quarter named in the hover)", font: { color: B.muted, size: f.fs.axis }, standoff: 2 * k } },
+      yaxis: { range: [0, 52], dtick: 10, ticksuffix: "%", gridcolor: B.grid, tickfont: { color: B.muted, size: f.fs.tick }, zeroline: false,
+        title: { text: "share of revenue", font: { color: B.muted, size: f.fs.axis }, standoff: 2 * k } }
+    });
+    return { data, layout: f.layout };
+  }
+}
+
+// ---------------- drawing ----------------
+const CH = { chart2: { fig: figure2, box: "box2", lastW: 0, lastH: 0, leg: "" } };
+const scaleFor = w => Math.min(1.25, Math.max(0.85, w / 812));
+function draw(id) {
+  const c = CH[id], el = document.getElementById(id);
+  const w = el.clientWidth || 812, h = el.clientHeight || 387;
+  const f = c.fig(w, h, false, scaleFor(w));
+  c.lastW = w; c.lastH = h;
+  const key = f.layout.margin.b + "/" + f.layout.margin.t + "/" + f.data.length;
+  if (key !== c.leg) { try { Plotly.purge(id); } catch (e) {} }
+  c.leg = key;
+  Plotly.react(id, f.data, f.layout, { responsive: true, displayModeBar: false });
+  Plotly.Plots.resize(id);
+}
+function drawAll() { draw("chart2"); readings(); }
+function readings() {
+  document.getElementById("read2").innerHTML = "<b>Reading the chart.</b> Samsung has led at every point drawn. Between them SK hynix passed it: 39 percent against 33 in the second quarter of 2025, and level at 33 each in the third (Counterpoint; quarters not drawn). Micron has held roughly a fifth to a quarter. <b>CXMT is the new line:</b> 8 percent in the fourth quarter of 2025 and 10 percent in the second quarter of 2026. SK hynix fell from 32 to 25 percent over the same two points, while its DRAM revenue more than doubled (below, under Why it is interesting).";
+}
+
+// ---------------- copy as PNG ----------------
+let ovTimer = 0;
+function showOverlay(url) { document.getElementById("ovimg").src = url; document.getElementById("ov").classList.add("show"); document.getElementById("ovclose").focus(); }
+document.getElementById("ovclose").addEventListener("click", () => document.getElementById("ov").classList.remove("show"));
+function dataUrlToBlob(u) {
+  const bin = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type: "image/png" });
+}
+function note(id, t) { const m = document.getElementById(id); m.textContent = t; clearTimeout(ovTimer); ovTimer = setTimeout(() => { m.textContent = ""; }, 2000); }
+async function copyPng(id, msgId) {
+  const c = CH[id], el = document.getElementById(id), EXP_W = 1200, EXP_H = Math.round(EXP_W * (el.clientHeight || 387) / (el.clientWidth || 812));
+  const f = c.fig(EXP_W, EXP_H, true, EXP_W / 812);
+  const urlP = Plotly.toImage({ data: f.data, layout: f.layout }, { format: "png", width: EXP_W, height: EXP_H, scale: 1 });
+  const blobP = urlP.then(dataUrlToBlob);
+  urlP.catch(() => {}); blobP.catch(() => {});
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") throw new Error("no clipboard");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blobP })]);
+    note(msgId, "Copied");
+  } catch (e) {
+    try { showOverlay(await urlP); } catch (e2) { note(msgId, "Could not make the picture: " + ((e2 && e2.message) || e2)); }
+  }
+}
+document.getElementById("copy2").addEventListener("click", () => copyPng("chart2", "msg2"));
+
+// ---------------- table and sources ----------------
+const TAB = [
+  ["Period", "Samsung", "SK hynix", "Micron", "CXMT", "Nanya", "Winbond", "Basis"],
+  ["2Q14", "39", "27", "26", "-", "-", "-", "not stated"],
+  ["4Q15", "46.4", "27.9", "18.9", "-", "-", "-", "revenue"],
+  ["4Q18", "41.3", "31.2", "23.5", "-", "-", "-", "revenue"],
+  ["4Q20", "42.1", "29.5", "23.0", "-", "2.9", "-", "revenue (summary)"],
+  ["4Q22", "45.1", "27.7", "23.0", "not listed", "2.1", "0.8", "revenue"],
+  ["4Q23", "45.5", "31.8", "19.2", "not listed", "1.6", "0.8", "revenue"],
+  ["4Q24", "39.4*", "36.6", "22.4*", "not listed", "0.7*", "0.4*", "revenue (*derived)"],
+  ["4Q25", "36", "32", "22", "8", "2", "-", "revenue (Counterpoint)"],
+  ["2Q26", "38", "25", "24", "10", "2", "-", "revenue (Counterpoint)"],
+  ["2Q26 TrendForce", "39.4", "24.9", "23.3", "9.5", "-", "-", "revenue"]
+];
+const t = document.getElementById("tab");
+t.innerHTML = TAB.map((r, i) => "<tr>" + r.map(c => i === 0 ? `<th>${c}</th>` : `<td>${c}</td>`).join("") + "</tr>").join("");
+const SRC = [
+  ["Counterpoint, global DRAM share by revenue, Q2 2025 to Q2 2026 (page of September 2nd, 2026)", "https://counterpointresearch.com/insights/global-dram-and-hbm-market-share"],
+  ["TrendForce through Herald, second quarter 2026 (September 8th, 2026)", "https://biz.heraldcorp.com/article/10866656"],
+  ["TrendForce, 4Q25 (February 26th, 2026)", "https://www.trendforce.com/presscenter/news/20260226-12937.html"],
+  ["TrendForce, 4Q24 (February 27th, 2025)", "https://www.trendforce.com/presscenter/news/20250227-12492.html"],
+  ["TrendForce through Evertiq, 4Q23 and 4Q22", "https://evertiq.com/news/55338"],
+  ["DRAMeXchange, 4Q18 (February 25th, 2019) and 4Q15 (February 15th, 2016); TrendForce 2Q14", "https://www.trendforce.com/presscenter/news/20190225-10106.html"],
+  ["CXMT share: The Standard on the IPO prospectus (about 7.7 percent in 2025)", "https://www.thestandard.com.hk/china/article/337315/What-is-CXMT-and-how-did-it-become-Chinas-DRAM-champion"]
+];
+document.getElementById("src").innerHTML = SRC.map(s => `<li>${s[0]}: <a href="${s[1]}" rel="noopener">${s[1]}</a></li>`).join("") +
+  "<li>Every figure with its label, quarter and link: <code>research/dram-output-by-maker.csv</code>; method and what was not found: <code>research/dram-output-by-maker.md</code>.</li>";
+
+// ---------------- boot ----------------
+drawAll();
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(() => {
+    for (const id of ["chart2"]) {
+      const el = document.getElementById(id);
+      if (Math.abs(el.clientWidth - CH[id].lastW) > 1 || Math.abs(el.clientHeight - CH[id].lastH) > 1) draw(id);
+    }
+  });
+  ro.observe(document.getElementById("box2"));
+} else window.addEventListener("resize", drawAll);
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
