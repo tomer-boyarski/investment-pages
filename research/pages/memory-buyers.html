@@ -1,0 +1,597 @@
+<style id="figure-style">/* figure-style v2: tools/figure_style.py, one look for every figure's tooltips */
+:root { --fs-tip-bg: #ffffff; --fs-tip-ink: #1d2228; --fs-tip-line: #5d6670; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; } }
+:root[data-theme="dark"] { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; }
+.js-plotly-plot .hoverlayer .hovertext > path,
+.js-plotly-plot .hoverlayer .axistext > path { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .hovertext text,
+.js-plotly-plot .hoverlayer .axistext text { fill: var(--fs-tip-ink) !important; }
+.js-plotly-plot .hoverlayer .legend rect.bg { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .legend text { fill: var(--fs-tip-ink) !important; }
+</style>
+<script id="figure-tips">/* figure-tips v1: tools/figure_style.py, a tooltip shows only what differs among the points drawn (framework-design section 84) */
+(function () {
+  if (window.__figTips) return; window.__figTips = true;
+  var ORIG = typeof WeakMap === "function" ? new WeakMap() : null, MINE = ORIG ? new WeakMap() : null, busy = false;
+  var TOK = /%\{([^\s%{}:]*)(:[^}]*)?\}/g;
+  function get(v, i) { return Array.isArray(v) ? v[i] : v; }
+  function npts(t) { var n = 0; ["x", "y", "customdata", "text", "hovertext", "lat", "z"].forEach(function (k) { if (Array.isArray(t[k]) && t[k].length > n) n = t[k].length; });
+    if (Array.isArray(t.hovertemplate) && t.hovertemplate.length > n) n = t.hovertemplate.length; return n; }
+  function drawn(t) { return t && /^(scatter|scattergl|bar)?$/.test(t.type || "") && t.visible !== false && t.visible !== "legendonly" && !/^(skip|none)$/.test(t.hoverinfo || ""); }
+  function resolve(t, i, s) {   /* fill the per-point parts we can read here; a formatted or coordinate field stays a token (it varies) */
+    return String(s).replace(TOK, function (m, path, fmt) {
+      if (fmt) return m;
+      var mm = /^(customdata|text|hovertext|meta)(?:\[(\d+)\])?$/.exec(path); if (!mm) return m;
+      var v = mm[1] === "meta" ? t.meta : get(t[mm[1]], i); if (mm[2] !== undefined) v = v == null ? v : v[+mm[2]];
+      if (v == null || typeof v === "object") return m;
+      return String(v).replace(/%\{/g, "%&#123;"); });
+  }
+  function split(body) {   /* items: lines at <br>, then ", " outside parentheses, tags and tokens */
+    return body.split(/<br\s*\/?>/i).map(function (line) {
+      var out = [], d = 0, tag = 0, tok = 0, cur = "";
+      for (var k = 0; k < line.length; k++) { var c = line[k];
+        if (c === "%" && line[k + 1] === "{") tok++; else if (c === "}" && tok) tok--;
+        else if (c === "(") d++; else if (c === ")" && d) d--;
+        else if (c === "<") { var close = line[k + 1] === "/", nm = /^<\/?(\w+)/.exec(line.slice(k)); if (nm && /^(b|i|em|strong|span|sub|sup|a)$/i.test(nm[1])) tag += close ? -1 : 1; if (tag < 0) tag = 0; }
+        if (c === "," && line[k + 1] === " " && !d && !tag && !tok) { out.push(cur); cur = ""; k++; continue; }
+        cur += c; }
+      out.push(cur); return out; });
+  }
+  function tip(t, i) {   /* the tooltip of point i as [lines of items, extra or null], or null when it is not ours to read */
+    var s;
+    if (t.hovertemplate != null && t.hovertemplate !== "") s = get(t.hovertemplate, i);
+    else if (t.hoverinfo === "text") { s = get(t.hovertext, i); if (s == null) s = get(t.text, i); if (s == null) return null; s = String(s).replace(/%\{/g, "%&#123;") + "<extra></extra>"; }
+    else return null;
+    if (s == null) return null;
+    s = resolve(t, i, s);
+    var ex = null, m = /<extra>([\s\S]*?)<\/extra>/i.exec(s);
+    if (m) { ex = m[1]; s = s.slice(0, m.index) + s.slice(m.index + m[0].length); }
+    return [split(s), ex];
+  }
+  function remember(t) {
+    if (!ORIG) return;
+    var o = ORIG.get(t), w = MINE.get(t);
+    if (!o || !w || w.ht !== t.hovertemplate) { o = { ht: t.hovertemplate }; ORIG.set(t, o); }
+    else t.hovertemplate = o.ht;
+  }
+  function pass(data) {   /* returns the new hovertemplates per trace index ({} when nothing is cut) */
+    var T = [], total = 0, count = {}, exs = {}, nex = 0, out = {};
+    (data || []).forEach(function (t, ti) { if (!t || typeof t !== "object") return; remember(t); if (!drawn(t)) return;
+      var n = npts(t) || 1, P = [];
+      for (var i = 0; i < n; i++) { var q = tip(t, i); if (!q) { P = null; break; } P.push(q); }
+      if (!P) return;
+      T.push([ti, t, P]);
+      P.forEach(function (q) { total++; var seen = {};
+        q[0].forEach(function (line) { line.forEach(function (it) { var k = it.trim(); if (k && !seen[k]) { seen[k] = 1; count[k] = (count[k] || 0) + 1; } }); });
+        if (q[1]) { exs[q[1]] = 1; nex++; } }); });
+    if (total < 2) return out;
+    var exConst = nex === total && Object.keys(exs).length === 1;
+    function cut(it) { var k = it.trim(); return k && count[k] === total && !/%\{/.test(k) && !/:\s*(<\/\w+>\s*)*$/.test(k); }   /* a heading ending in ":" names the value after it: kept */
+    T.forEach(function (r) { var ti = r[0], t = r[1], P = r[2], any = false;
+      var H = P.map(function (q) {
+        var lines = q[0].map(function (line) { var keep = line.filter(function (it) { if (cut(it)) { any = true; return false; } return true; }); return keep.join(", "); })
+                        .filter(function (l, j, a) { return l.trim() !== "" || (a.length === 1); });
+        if (!lines.length || !lines.join("").trim()) lines = [q[0][0].join(", ")];
+        var ex = q[1] == null ? "" : "<extra>" + (exConst ? "" : q[1]) + "</extra>";
+        if (q[1] != null && exConst && q[1] !== "") any = true;
+        return lines.join("<br>") + (q[1] == null ? "" : ex); });
+      if (!any) return;
+      out[ti] = H.every(function (h) { return h === H[0]; }) ? H[0] : H; });
+    return out;
+  }
+  function applyTo(data) {
+    var o = pass(data);
+    Object.keys(o).forEach(function (ti) { var t = data[ti]; t.hovertemplate = o[ti]; if (MINE) MINE.set(t, { ht: t.hovertemplate }); });
+  }
+  function hook(gd, P) {
+    if (!gd || gd.__figTipsOn || typeof gd.on !== "function") return; gd.__figTipsOn = true;
+    gd.on("plotly_restyle", function (ev) { if (busy) return; var e = ev && ev[0]; if (!e || !("visible" in e)) return;
+      busy = true; try { var d = gd.data || [], before = d.map(function (t) { return t.hovertemplate; }); applyTo(d);
+        var idx = [], ht = []; d.forEach(function (t, i) { if (t.hovertemplate !== before[i]) { idx.push(i); ht.push(t.hovertemplate); } });
+        if (idx.length) P.__figOrig.restyle(gd, { hovertemplate: ht }, idx); } catch (err) {} busy = false; });
+  }
+  function wrap(P) {
+    if (!P || P.__figOrig) return P;
+    var orig = { newPlot: P.newPlot, react: P.react, restyle: P.restyle }; P.__figOrig = orig;
+    ["newPlot", "react"].forEach(function (k) { if (typeof orig[k] !== "function") return;
+      P[k] = function (gd, data, layout, config) {
+        var node = typeof gd === "string" ? document.getElementById(gd) : gd;
+        var d = data && !Array.isArray(data) && data.data ? data.data : data;
+        try { if (Array.isArray(d)) applyTo(d); } catch (err) {}
+        var r = orig[k].apply(P, arguments);
+        try { hook(node, P); } catch (err) {}
+        return r; }; });
+    return P;
+  }
+  if (window.Plotly) wrap(window.Plotly);
+  else { var store; try { Object.defineProperty(window, "Plotly", { configurable: true, enumerable: true, get: function () { return store; }, set: function (v) { store = wrap(v); } }); } catch (err) {} }
+  window.__figTipsPass = pass;
+})();
+</script>
+<title>Who buys the memory</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* Layout: a dashboard column. Title, three lines, the maker row, the buyer chips, two charts, then the prose. */
+:root {
+  --bg: #f7f7f4; --surface: #ffffff; --ink: #1d2228; --muted: #5d6670; --grid: #e2e4e0; --rule: #c9ccc6; --chip: #eceee9; --on: #ffffff;
+  --s1: #1f6fd1; --s2: #d2622a; --s3: #0b8fa6; --s4: #8a3fb8; --s5: #b8860b; --s6: #c2255c; --s7: #7a6a5c; --s8: #3b5bdb; --s9: #7c8b1e; --s10: #c0392b;
+  --nv: #2f9e44; --tot: #5d6670;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31; --on: #15181c;
+  --s1: #5b9cf0; --s2: #f08a50; --s3: #4fd0e6; --s4: #c08ae8; --s5: #e0b74a; --s6: #f06595; --s7: #b8a898; --s8: #8fa4ff; --s9: #b5c24a; --s10: #ff8a80;
+  --nv: #5cc48a; --tot: #9aa3ad; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31; --on: #15181c;
+  --s1: #5b9cf0; --s2: #f08a50; --s3: #4fd0e6; --s4: #c08ae8; --s5: #e0b74a; --s6: #f06595; --s7: #b8a898; --s8: #8fa4ff; --s9: #b5c24a; --s10: #ff8a80;
+  --nv: #5cc48a; --tot: #9aa3ad; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 32px; }
+main { max-width: 1100px; margin: 0 auto; display: grid; gap: 12px; }
+[hidden] { display: none !important; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 3.4vw, 30px); line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 20px; margin: 14px 0 0; }
+h3 { font-family: var(--font-display); font-weight: 600; font-size: 17px; margin: 8px 0 0; }
+p { margin: 0; max-width: 78ch; color: var(--muted); }
+p.lead, .three p { color: var(--ink); }
+.three { display: grid; gap: 4px; }
+.three p b { font-weight: 600; }
+.switch { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.switch .lab { font: 13px var(--font-body); color: var(--muted); min-width: 4.5em; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chips button, .tool button { font: 600 13px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule);
+  border-radius: 999px; padding: 7px 14px; cursor: pointer; }
+.chips.small button { font-size: 12.5px; font-weight: 400; padding: 4px 11px; text-align: left; }
+.chips button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+#series button[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: var(--on); }
+#series button::before { content: ""; display: inline-block; width: 18px; height: 0; border-top: 3px solid var(--c); margin-right: 7px; vertical-align: middle; }
+#series button[aria-pressed="true"]::before { border-top-color: var(--on); }
+#series button.dashed::before { border-top-style: dashed; }
+#series button.morebtn { background: none; border-style: dashed; color: var(--muted); }
+.chips button:focus-visible, .tool button:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.tool { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 2px; }
+.tool button { padding: 5px 12px; }
+.copymsg { font-size: 13px; color: var(--muted); }
+.chartbox { position: relative; width: 100%; aspect-ratio: 2.1 / 1; min-height: 190px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.chart { position: absolute; inset: 0; min-width: 0; }
+.note { font-size: 13.5px; }
+@media (max-width: 560px) { .chartbox { aspect-ratio: 1 / 1.05; } body { font-size: 14.5px; } }
+#ov { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.72); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+#ov.show { display: flex; }
+#ov img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 6px; background: var(--surface); object-fit: contain; }
+#ov p { color: #fff; text-align: center; max-width: none; margin: 0; }
+#ov button { font: 600 14px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule); border-radius: 999px; padding: 8px 20px; cursor: pointer; }
+ol, ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 84ch; }
+li { color: var(--ink); }
+li.gapnote { color: var(--muted); }
+.tablewrap { overflow-x: auto; margin-top: 8px; }
+table { border-collapse: collapse; font-size: 13.5px; min-width: 620px; background: var(--surface); border: 1px solid var(--rule); }
+th, td { padding: 5px 9px; border-bottom: 1px solid var(--grid); text-align: right; vertical-align: top; }
+th:first-child, td:first-child, th:nth-child(5), td:nth-child(5), th:last-child, td:last-child { text-align: left; }
+th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
+td.num { font-family: var(--font-data); font-size: 12.5px; }
+td a { color: var(--ink); text-underline-offset: 2px; }
+details > summary { cursor: pointer; font-weight: 600; font-family: var(--font-display); font-size: 17px; }
+footer { font-size: 12.5px; color: var(--muted); max-width: 100ch; }
+footer code { font-family: var(--font-data); font-size: 12px; }
+</style>
+
+<main>
+  <h1>Who buys the memory?</h1>
+  <div class="three">
+    <p class="lead"><b>The question:</b> which buyers take how much of what SK hynix, Micron, Samsung and CXMT sell, year by year since 2018.</p>
+    <p><b>Why it matters:</b> a memory maker that sells mostly to one deep-pocketed buyer under yearly contracts behaves less like a commodity seller; the same concentration is also a risk.</p>
+    <p><b>What it decides:</b> the multiple we put on the high-bandwidth memory (HBM) part of the SK hynix valuation.</p>
+  </div>
+  <div class="switch">
+    <span class="lab">Maker</span>
+    <div class="chips" id="chips-maker" role="group" aria-label="Maker">
+      <button type="button" data-m="SK hynix" aria-pressed="true">SK hynix</button>
+      <button type="button" data-m="Micron" aria-pressed="false">Micron</button>
+      <button type="button" data-m="Samsung" aria-pressed="false">Samsung</button>
+      <button type="button" data-m="CXMT" aria-pressed="false">CXMT</button>
+      <button type="button" data-m="Sandisk" aria-pressed="false">Sandisk</button>
+      <button type="button" data-m="All" aria-pressed="false">All together</button>
+    </div>
+  </div>
+  <div class="switch">
+    <span class="lab">Buyers</span>
+    <div class="chips small" id="series" role="group" aria-label="Buyers and segments shown"></div>
+  </div>
+
+  <div class="chartbox"><div class="chart" id="chart-usd" role="img" aria-label="Line chart, log scale, of the dollars each buyer takes from the chosen maker per year"></div></div>
+  <div class="tool" role="group" aria-label="Dollar chart tools"><button id="copy-usd" type="button">Copy chart as PNG</button><button id="dl-usd" type="button">Download PNG</button><span class="copymsg" id="msg-usd" role="status" aria-live="polite"></span></div>
+  <p class="note" id="note-usd"></p>
+
+  <div class="chartbox"><div class="chart" id="chart-pct" role="img" aria-label="Line chart of each buyer's percent of the chosen maker's revenue per year"></div></div>
+  <div class="tool" role="group" aria-label="Percent chart tools"><button id="copy-pct" type="button">Copy chart as PNG</button><button id="dl-pct" type="button">Download PNG</button><span class="copymsg" id="msg-pct" role="status" aria-live="polite"></span></div>
+  <p class="note" id="note-pct"></p>
+
+  <div id="ov" role="dialog" aria-modal="true" aria-label="Chart picture">
+    <img id="ovimg" alt="The chart as a picture">
+    <p id="ovline">Press and hold the picture to copy or save it</p>
+    <button id="ovclose" type="button">Close</button>
+  </div>
+
+  <h2 id="h-find">What the numbers say</h2>
+  <ul id="findings"></ul>
+
+  <details>
+    <summary>Every figure behind these two charts, with its source</summary>
+    <div class="tablewrap"><table id="tbl"></table></div>
+  </details>
+
+  <h2>Reading this in plain words</h2>
+  <ul>
+    <li><b>Solid line: the company said it. Dashed line and hollow dot: someone outside estimated it</b> (a newspaper, an analyst, or our own arithmetic on a number the company gave). A diamond is a part of a year only (one quarter or six months), so it is not comparable with a whole-year dot; the dollar chart leaves diamonds out and the percent chart shows them.</li>
+    <li><b>A gap is a gap.</b> Where no source gave a number, the line breaks. A missing point does not mean zero: the buyer may have bought a lot and simply not been named.</li>
+    <li><b>Why so few names.</b> A company must disclose a customer that takes more than 10% of its sales, but it need not say who. SK hynix calls its largest buyer "customer A". The name Nvidia comes from newspapers (Yonhap, the Korean news agency, and others), not from SK hynix. Micron names only Huawei, Kingston and WPG, and Micron's 17% customer in its fiscal 2025 is not named at all.</li>
+    <li><b>Middlemen are not buyers.</b> Kingston makes memory modules and WPG is a distributor: they resell to others, so their share says little about who finally uses the chips.</li>
+    <li><b>Business-unit and end-market splits are proxies.</b> Micron's cloud memory unit is aimed at "large hyperscale cloud customers" (Amazon, Microsoft, Google, Meta) plus HBM for all data centres, but Micron does not say which companies are inside. Its end-market shares are rounded to the nearest 5%, so a dot can be about 2.5 points off. Micron changed its unit definitions in fiscal 2025, so old and new lines are drawn separately and do not join.</li>
+    <li><b>Samsung is a conglomerate.</b> Its list of five biggest customers covers phones, displays and chips together. Memory-only buyers are not disclosed, and from the fourth quarter of 2025 Samsung stopped stating even its memory revenue.</li>
+    <li><b>Dollars.</b> Won and yuan are turned into dollars at the average rate of the period (Federal Reserve daily rates). Every conversion, with its arithmetic, is a row in <code>research/memory-buyers.csv</code>. Micron and Sandisk have fiscal years that end in late August to early July, not in December.</li>
+    <li><b>Not found for any maker:</b> how much Apple, Dell, HP, Lenovo, Xiaomi, Amazon, Microsoft, Google, Meta or AMD buys. Those buyers show up only in rumours about supplier shares (for example Citi puts Samsung at about 37% of Apple's iPhone 17 memory orders, which another report contradicts) and in the 10% rule, so no chart line exists for them.</li>
+  </ul>
+
+  <footer>Built October 24th 2026. Maker figures: SK hynix prospectus (Form 424B4, July 10th 2026), Micron annual reports for fiscal 2018 to 2026, Sandisk annual report for fiscal 2026, Nvidia annual report for the year to January 25th 2026, and the press items listed in the table above. Exchange rates: Federal Reserve H.10 daily noon buying rates (FRED series DEXKOUS and DEXCHUS), yearly averages, fetched October 24th 2026; the 2021 to 2025 won averages equal the table in the SK hynix prospectus. Findings and gaps: <code>research/memory-buyers.md</code>. Data: <code>research/memory-buyers.csv</code>.</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+const ROWS = [{"m":"SK hynix","b":"Total revenue","y":"2018","u":36.792,"s":100.0,"l":"disclosed","x":"https://www.storagenewsletter.com/2022/02/02/sk-hynix-fiscal-4q21-financial-results/","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2019","u":23.151,"s":100.0,"l":"disclosed","x":"https://news.skhynix.com/en/sk-hynix-inc-reports-fiscal-year-2019-and-fourth-quarter-results/","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2020","u":27.021,"s":100.0,"l":"disclosed","x":"https://www.storagenewsletter.com/2022/02/02/sk-hynix-fiscal-4q21-financial-results/","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2021","u":37.556,"s":100.0,"l":"disclosed","x":"https://www.storagenewsletter.com/2022/02/02/sk-hynix-fiscal-4q21-financial-results/","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2022","u":34.543,"s":100.0,"l":"disclosed","x":"https://stockanalysis.com/quote/krx/000660/financials/income-statement/","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2023","u":25.074,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2024","u":48.548,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2025","u":68.346,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Total revenue","y":"2026Q1","u":35.874,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Largest customer (unnamed, 'customer A')","y":"2024","u":7.997,"s":16.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Largest customer (unnamed, 'customer A')","y":"2025","u":16.364,"s":23.9,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Largest customer (unnamed, 'customer A')","y":"2025Q1","u":3.296,"s":27.13,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Largest customer (unnamed, 'customer A')","y":"2026Q1","u":5.309,"s":14.8,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Largest customer (unnamed, 'customer A')","y":"2025H1","u":7.64,"s":27.3,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"SK hynix","b":"Largest customer (unnamed, 'customer A')","y":"2026H1","u":11.871,"s":13.35,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"SK hynix","b":"Second-largest customer (unnamed, 'customer B')","y":"2026Q1","u":4.46,"s":12.43,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"SK hynix","b":"Second-largest customer (unnamed, 'customer B')","y":"2026H1","u":11.587,"s":13.03,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"SK hynix","b":"Nvidia (press says it is customer A)","y":"2024","u":7.997,"s":16.5,"l":"estimate","x":"https://www.trendforce.com/news/2025/08/18/news-nvidia-reportedly-drives-27-of-sk-hynix-revenue-in-1h25","sh":1},{"m":"SK hynix","b":"Nvidia (press says it is customer A)","y":"2025","u":16.364,"s":23.9,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"SK hynix","b":"Nvidia (press says it is customer A)","y":"2025Q1","u":3.296,"s":27.13,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"SK hynix","b":"Nvidia (press says it is customer A)","y":"2026Q1","u":5.309,"s":14.8,"l":"estimate","x":"https://www.heraldk.com/article/2026051505371762949","sh":1},{"m":"SK hynix","b":"Nvidia (press says it is customer A)","y":"2026H1","u":11.871,"s":13.35,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"SK hynix","b":"Sold through the US sales entity (proxy: American buyers)","y":"2023","u":11.777,"s":47.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the China sales entity (proxy: Chinese buyers)","y":"2023","u":7.737,"s":30.9,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the US sales entity (proxy: American buyers)","y":"2024","u":30.776,"s":63.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the China sales entity (proxy: Chinese buyers)","y":"2024","u":11.393,"s":23.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the US sales entity (proxy: American buyers)","y":"2025","u":47.056,"s":68.8,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the China sales entity (proxy: Chinese buyers)","y":"2025","u":13.463,"s":19.7,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the US sales entity (proxy: American buyers)","y":"2025Q1","u":8.812,"s":72.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the China sales entity (proxy: Chinese buyers)","y":"2025Q1","u":1.855,"s":15.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the US sales entity (proxy: American buyers)","y":"2026Q1","u":23.198,"s":64.7,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Sold through the China sales entity (proxy: Chinese buyers)","y":"2026Q1","u":8.732,"s":24.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":0},{"m":"SK hynix","b":"Huawei","y":"2019","u":2.639,"s":11.4,"l":"estimate","x":"https://thelec.net/news/articleView.html?idxno=1657","sh":1},{"m":"Micron","b":"Total revenue","y":"2018","u":30.391,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312518000092/a2018q4.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2019","u":23.406,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2020","u":21.435,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2021","u":27.705,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2022","u":30.758,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2023","u":15.54,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2024","u":25.111,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2025","u":37.378,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":1},{"m":"Micron","b":"Total revenue","y":"2026","u":133.188,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":1},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2018","u":15.252,"s":50.2,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2018","u":6.579,"s":21.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2018","u":5.022,"s":16.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2018","u":3.479,"s":11.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2019","u":9.968,"s":42.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2019","u":6.403,"s":27.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2019","u":3.826,"s":16.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2019","u":3.137,"s":13.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2020","u":9.184,"s":42.8,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2020","u":5.702,"s":26.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2020","u":3.765,"s":17.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2020","u":2.759,"s":12.9,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":0},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2021","u":12.28,"s":44.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2021","u":7.203,"s":26.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2021","u":3.973,"s":14.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2021","u":4.209,"s":15.2,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2022","u":13.693,"s":44.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2022","u":7.26,"s":23.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2022","u":4.553,"s":14.8,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2022","u":5.235,"s":17.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2023","u":5.71,"s":36.7,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2023","u":3.63,"s":23.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2023","u":2.553,"s":16.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2023","u":3.637,"s":23.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Compute and networking unit (CNBU, old basis)","y":"2024","u":9.513,"s":37.9,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Mobile unit (MBU, old basis)","y":"2024","u":6.354,"s":25.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Storage unit (SBU, old basis)","y":"2024","u":4.592,"s":18.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Embedded unit (EBU, old basis)","y":"2024","u":4.614,"s":18.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Cloud memory unit (CMBU): hyperscalers and HBM","y":"2023","u":1.872,"s":12.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":1},{"m":"Micron","b":"Core data center unit (CDBU): mid-tier cloud, enterprise, OEM","y":"2023","u":2.124,"s":13.7,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":1},{"m":"Micron","b":"Mobile and client unit (MCBU)","y":"2023","u":7.394,"s":47.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":0},{"m":"Micron","b":"Auto and embedded unit (AEBU)","y":"2023","u":4.139,"s":26.6,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":0},{"m":"Micron","b":"Cloud memory unit (CMBU): hyperscalers and HBM","y":"2024","u":3.792,"s":15.1,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":1},{"m":"Micron","b":"Core data center unit (CDBU): mid-tier cloud, enterprise, OEM","y":"2024","u":4.984,"s":19.8,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":1},{"m":"Micron","b":"Mobile and client unit (MCBU)","y":"2024","u":11.667,"s":46.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":0},{"m":"Micron","b":"Auto and embedded unit (AEBU)","y":"2024","u":4.631,"s":18.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":0},{"m":"Micron","b":"Cloud memory unit (CMBU): hyperscalers and HBM","y":"2025","u":13.524,"s":36.2,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":1},{"m":"Micron","b":"Core data center unit (CDBU): mid-tier cloud, enterprise, OEM","y":"2025","u":7.229,"s":19.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":1},{"m":"Micron","b":"Mobile and client unit (MCBU)","y":"2025","u":11.859,"s":31.7,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":0},{"m":"Micron","b":"Auto and embedded unit (AEBU)","y":"2025","u":4.753,"s":12.7,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":0},{"m":"Micron","b":"Cloud memory unit (CMBU): hyperscalers and HBM","y":"2026","u":43.085,"s":32.3,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":1},{"m":"Micron","b":"Core data center unit (CDBU): mid-tier cloud, enterprise, OEM","y":"2026","u":37.592,"s":28.2,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":1},{"m":"Micron","b":"Mobile and client unit (MCBU)","y":"2026","u":36.601,"s":27.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":0},{"m":"Micron","b":"Auto and embedded unit (AEBU)","y":"2026","u":15.886,"s":11.9,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":0},{"m":"Micron","b":"Kingston (module maker)","y":"2018","u":3.039,"s":10.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312518000092/a2018q4.htm","sh":1},{"m":"Micron","b":"Kingston (module maker)","y":"2019","u":2.575,"s":11.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"Kingston (module maker)","y":"2020","u":2.358,"s":11.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":1},{"m":"Micron","b":"Kingston (module maker)","y":"2022","u":3.691,"s":12.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":1},{"m":"Micron","b":"Huawei","y":"2019","u":2.809,"s":12.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"WPG Holdings (distributor)","y":"2021","u":3.602,"s":13.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":1},{"m":"Micron","b":"WPG Holdings (distributor)","y":"2022","u":3.383,"s":11.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312522000048/mu-20220901.htm","sh":1},{"m":"Micron","b":"Largest customer (unnamed)","y":"2024","u":2.511,"s":10.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Largest customer (unnamed)","y":"2025","u":6.354,"s":17.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":1},{"m":"Micron","b":"Top ten customers together (about one-half)","y":"2024","u":12.556,"s":50.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Top ten customers together (about one-half)","y":"2025","u":18.689,"s":50.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312525000028/mu-20250828.htm","sh":0},{"m":"Micron","b":"Top ten customers together (about one-half)","y":"2026","u":66.594,"s":50.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":0},{"m":"Micron","b":"Enterprise and cloud server (end market, old basis)","y":"2018","u":7.598,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"Enterprise and cloud server (end market, old basis)","y":"2019","u":4.681,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":1},{"m":"Micron","b":"Enterprise and cloud server (end market, old basis)","y":"2020","u":4.287,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":1},{"m":"Micron","b":"Enterprise and cloud server (end market, old basis)","y":"2021","u":5.541,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":1},{"m":"Micron","b":"Enterprise and cloud server (end market, old basis)","y":"2022","u":6.152,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":1},{"m":"Micron","b":"Enterprise and cloud server (end market, old basis)","y":"2023","u":2.331,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":1},{"m":"Micron","b":"Mobile (end market)","y":"2018","u":6.078,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Mobile (end market)","y":"2019","u":5.851,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Mobile (end market)","y":"2020","u":5.359,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":0},{"m":"Micron","b":"Mobile (end market)","y":"2021","u":6.926,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":0},{"m":"Micron","b":"Mobile (end market)","y":"2022","u":7.689,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Mobile (end market)","y":"2023","u":3.885,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Mobile (end market)","y":"2024","u":6.278,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Client and graphics (end market, old basis)","y":"2018","u":7.598,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Client and graphics (end market, old basis)","y":"2019","u":4.681,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Client and graphics (end market, old basis)","y":"2020","u":4.287,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":0},{"m":"Micron","b":"Client and graphics (end market, old basis)","y":"2021","u":5.541,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":0},{"m":"Micron","b":"Client and graphics (end market, old basis)","y":"2022","u":6.152,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Client and graphics (end market, old basis)","y":"2023","u":2.331,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"SSDs and other storage (end market, old basis)","y":"2018","u":4.559,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"SSDs and other storage (end market, old basis)","y":"2019","u":3.511,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"SSDs and other storage (end market, old basis)","y":"2020","u":4.287,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":0},{"m":"Micron","b":"SSDs and other storage (end market, old basis)","y":"2021","u":4.156,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":0},{"m":"Micron","b":"SSDs and other storage (end market, old basis)","y":"2022","u":4.614,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"SSDs and other storage (end market, old basis)","y":"2023","u":2.331,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Automotive, industrial, consumer (end market, old basis)","y":"2018","u":3.039,"s":10.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Automotive, industrial, consumer (end market, old basis)","y":"2019","u":3.511,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312519000094/a2019q4.htm","sh":0},{"m":"Micron","b":"Automotive, industrial, consumer (end market, old basis)","y":"2020","u":3.215,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312520000082/mu-20200903.htm","sh":0},{"m":"Micron","b":"Automotive, industrial, consumer (end market, old basis)","y":"2021","u":4.156,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312521000065/mu-20210902.htm","sh":0},{"m":"Micron","b":"Automotive, industrial, consumer (end market, old basis)","y":"2022","u":4.614,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Automotive, industrial, consumer (end market, old basis)","y":"2023","u":3.885,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312523000054/mu-20230831.htm","sh":0},{"m":"Micron","b":"Data center and networking (end market, new basis)","y":"2022","u":10.765,"s":35.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Data center and networking (end market, new basis)","y":"2023","u":3.885,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Data center and networking (end market, new basis)","y":"2024","u":8.789,"s":35.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":1},{"m":"Micron","b":"Data center and networking (end market, new basis)","y":"2026","u":79.913,"s":60.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312526000023/mu-20260903.htm","sh":1},{"m":"Micron","b":"PC, graphics, and other (end market, new basis)","y":"2022","u":7.689,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"PC, graphics, and other (end market, new basis)","y":"2023","u":4.662,"s":30.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"PC, graphics, and other (end market, new basis)","y":"2024","u":6.278,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Intelligent edge (end market, new basis)","y":"2022","u":4.614,"s":15.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Intelligent edge (end market, new basis)","y":"2023","u":3.885,"s":25.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Micron","b":"Intelligent edge (end market, new basis)","y":"2024","u":5.022,"s":20.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/723125/000072312524000027/mu-20240829.htm","sh":0},{"m":"Samsung","b":"Huawei","y":"2019","u":6.322,"s":3.2,"l":"estimate","x":"https://thelec.net/news/articleView.html?idxno=1657","sh":1},{"m":"Samsung","b":"Top five customers together (whole company)","y":"2024Q1","u":null,"s":13.0,"l":"estimate","x":"https://www.koreajoongangdaily.com/business/qualcomm-best-buy-knocked-off-samsungs-top-client-list/11015827","sh":1},{"m":"Samsung","b":"Top five customers together (whole company)","y":"2025H1","u":null,"s":13.0,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"Samsung","b":"Top five customers together (whole company)","y":"2026H1","u":51.383,"s":25.0,"l":"estimate","x":"https://newstomato.com/ReadNews.aspx?no=1310703","sh":1},{"m":"Samsung","b":"Total revenue (whole company)","y":"2025","u":234.698,"s":100.0,"l":"estimate","x":"https://www.blocksandfiles.com/flash/2026/01/29/samsung-electronics-triples-profit-as-hbm-revenues-rocket-up/4090439","sh":1},{"m":"CXMT","b":"Total revenue","y":"2022","u":1.232,"s":100.0,"l":"estimate","x":"https://www.thepaper.cn/newsDetail_forward_32289436","sh":1},{"m":"CXMT","b":"Total revenue","y":"2023","u":1.283,"s":100.0,"l":"estimate","x":"https://www.thepaper.cn/newsDetail_forward_32289436","sh":1},{"m":"CXMT","b":"Total revenue","y":"2024","u":3.36,"s":100.0,"l":"estimate","x":"https://www.thepaper.cn/newsDetail_forward_32289436","sh":1},{"m":"CXMT","b":"Total revenue","y":"2025","u":8.598,"s":100.0,"l":"estimate","x":"https://www.itiger.com/news/1180874272","sh":1},{"m":"CXMT","b":"LPDDR (phone memory) share of revenue","y":"2025","u":5.674,"s":66.0,"l":"estimate","x":"https://english.sse.com.cn/news/newsrelease/voice/c/c_20260710_10825103.shtml","sh":1},{"m":"CXMT","b":"DDR (PC and server memory) share of revenue","y":"2025","u":2.751,"s":32.0,"l":"estimate","x":"https://english.sse.com.cn/news/newsrelease/voice/c/c_20260710_10825103.shtml","sh":1},{"m":"CXMT","b":"Buyers outside mainland China and Hong Kong","y":"2025","u":0.258,"s":3.0,"l":"estimate","x":"https://english.sse.com.cn/news/newsrelease/voice/c/c_20260710_10825103.shtml","sh":1},{"m":"Sandisk","b":"Total revenue","y":"2024","u":6.663,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Total revenue","y":"2025","u":7.355,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Total revenue","y":"2026","u":20.248,"s":100.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Datacenter end market","y":"2024","u":0.325,"s":4.9,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Datacenter end market","y":"2025","u":0.96,"s":13.1,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Datacenter end market","y":"2026","u":5.153,"s":25.4,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Edge end market (PCs, phones, gaming, cars)","y":"2024","u":4.069,"s":61.1,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":0},{"m":"Sandisk","b":"Edge end market (PCs, phones, gaming, cars)","y":"2025","u":4.127,"s":56.1,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":0},{"m":"Sandisk","b":"Edge end market (PCs, phones, gaming, cars)","y":"2026","u":12.16,"s":60.1,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":0},{"m":"Sandisk","b":"Consumer end market (retail products)","y":"2024","u":2.269,"s":34.1,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":0},{"m":"Sandisk","b":"Consumer end market (retail products)","y":"2025","u":2.268,"s":30.8,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":0},{"m":"Sandisk","b":"Consumer end market (retail products)","y":"2026","u":2.935,"s":14.5,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":0},{"m":"Sandisk","b":"Top ten customers together","y":"2024","u":2.732,"s":41.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Top ten customers together","y":"2025","u":2.942,"s":40.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Sandisk","b":"Top ten customers together","y":"2026","u":8.909,"s":44.0,"l":"disclosed","x":"https://www.sec.gov/Archives/edgar/data/2023554/000162828026057406/sndk-20260703.htm","sh":1},{"m":"Industry","b":"Enterprise segment of the whole memory market","y":"2020","u":null,"s":26.5,"l":"estimate","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"Industry","b":"Enterprise segment of the whole memory market","y":"2025","u":90.9,"s":43.1,"l":"estimate","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1},{"m":"Industry","b":"HBM (high-bandwidth memory), all makers","y":"2025","u":33.0,"s":23.1,"l":"estimate","x":"https://www.sec.gov/Archives/edgar/data/2120882/000119312526299963/d32785d424b4.htm","sh":1}];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+const MAKERS = ["SK hynix", "Micron", "Samsung", "CXMT", "Sandisk", "All"];
+const CURATED = ["SK hynix|Nvidia (press says it is customer A)", "SK hynix|Second-largest customer (unnamed, 'customer B')", "SK hynix|Huawei",
+  "Micron|Cloud memory unit (CMBU): hyperscalers and HBM", "Micron|Largest customer (unnamed)", "Micron|Huawei",
+  "Samsung|Huawei", "Samsung|Top five customers together (whole company)", "Sandisk|Datacenter end market",
+  "CXMT|LPDDR (phone memory) share of revenue", "Industry|Enterprise segment of the whole memory market", "Industry|HBM (high-bandwidth memory), all makers"];
+const NAME_NV = "Nvidia (press says it is customer A)";
+let maker = "SK hynix";
+const saved = lsGet("mb.maker.v1"); if (saved && MAKERS.includes(saved)) maker = saved;
+let on = {};
+const yr = r => +r.y.slice(0, 4);
+const partial = r => r.y.length > 4;
+const fiscal = r => r.m === "Micron" || r.m === "Sandisk";
+function periodText(r) {
+  if (!partial(r)) return fiscal(r) ? "fiscal year " + r.y : "year " + r.y;
+  const p = r.y.slice(4), y = r.y.slice(0, 4);
+  return ({ Q1: "first quarter ", Q4: "fourth quarter ", H1: "first half " }[p] || p + " ") + y + " (part of a year only)";
+}
+const SHORT = { "Nvidia (press says it is customer A)": "Nvidia (press estimate)", "Largest customer (unnamed, 'customer A')": "Largest customer (unnamed)",
+  "Second-largest customer (unnamed, 'customer B')": "Second customer (unnamed)", "Sold through the US sales entity (proxy: American buyers)": "US sales entity (proxy)",
+  "Sold through the China sales entity (proxy: Chinese buyers)": "China sales entity (proxy)", "Top five customers together (whole company)": "Top five together (whole company)",
+  "Enterprise segment of the whole memory market": "Enterprise share of market", "HBM (high-bandwidth memory), all makers": "HBM market, all makers" };
+function shortName(b) {
+  if (SHORT[b]) return SHORT[b];
+  const i = b.indexOf("): ");
+  return i > 0 ? b.slice(0, i + 1) : b.replace(/: .*$/, "");
+}
+// ---- series for the chosen maker ----
+function buildSeries() {
+  const map = new Map();
+  for (const r of ROWS) {
+    if (maker === "All" ? !CURATED.includes(r.m + "|" + r.b) : r.m !== maker) continue;
+    if (r.u == null && r.s == null) continue;
+    const key = r.m + "|" + r.b;
+    if (!map.has(key)) map.set(key, { key, maker: r.m, buyer: r.b, name: (maker === "All" ? r.m + " \u00b7 " : "") + shortName(r.b), full: maker === "All" ? r.m + " · " + r.b : r.b, rows: [], def: !!r.sh,
+      type: r.b.startsWith("Total revenue") ? "total" : r.b === NAME_NV ? "nv" : "other" });
+    map.get(key).rows.push(r);
+  }
+  let arr = Array.from(map.values());
+  if (maker === "All") { arr.forEach(s => { s.def = CURATED.indexOf(s.key) >= 0; }); arr.sort((a, b) => CURATED.indexOf(a.key) - CURATED.indexOf(b.key)); }
+  const rank = s => s.type === "total" ? 0 : s.type === "nv" ? 1 : 2;
+  arr = arr.map((s, i) => Object.assign(s, { i })).sort((a, b) => rank(a) - rank(b) || a.i - b.i);
+  let p = 0;
+  const colourOrder = arr.filter(s => s.def).concat(arr.filter(s => !s.def));
+  for (const s of colourOrder) { s.cv = s.type === "total" ? "--tot" : s.type === "nv" ? "--nv" : "--s" + (1 + (p++ % 10)); }
+  for (const s of arr) s.est = s.rows.some(r => !partial(r) && r.l !== "disclosed");
+  return arr;
+}
+let SER = [];
+function activeSeries() { return SER.filter(s => on[s.key]); }
+// ---- chart helpers (as in the price-vs-margin page) ----
+function base() {
+  const ink = css("--ink"), muted = css("--muted"), surface = css("--surface");
+  return { ink, muted, surface, grid: css("--grid"), font: { family: "IBM Plex Sans, system-ui, sans-serif", color: ink, size: 12 } };
+}
+function wrapTitle(t, room, fs) {
+  const n = Math.min(4, Math.max(1, Math.ceil(t.length * fs * 0.54 / room)));
+  if (n === 1) return { text: t, lines: 1 };
+  const cuts = [];
+  for (let i = 1; i < n; i++) {
+    const target = t.length * i / n; let best = -1;
+    for (let j = 0; j < t.length; j++) if (t[j] === " " && (best < 0 || Math.abs(j - target) < Math.abs(best - target))) best = j;
+    if (best >= 0 && !cuts.includes(best)) cuts.push(best);
+  }
+  cuts.sort((a, b) => a - b);
+  const parts = []; let from = 0;
+  for (const c of cuts) { parts.push(t.slice(from, c)); from = c + 1; }
+  parts.push(t.slice(from));
+  return { text: parts.join("<br>"), lines: parts.length };
+}
+function legendPlan(names, room, fs, k, forceGrid) {
+  const ws = names.map(n => 30 * k + n.length * fs * 0.56 + 14 * k), maxw = Math.max(0, ...ws);
+  if (!forceGrid && ws.reduce((x, y) => x + y, 0) <= room) return { rows: 1, entry: null };
+  const cols = Math.max(1, Math.floor(room / maxw));
+  return { rows: Math.ceil(names.length / cols), entry: Math.ceil(maxw) };
+}
+const LOG_TICKS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+function logAxis(vs) {
+  const good = vs.filter(v => v > 0 && isFinite(v));
+  if (!good.length) return { type: "log", tickvals: LOG_TICKS, ticktext: LOG_TICKS.map(String) };
+  const lo = Math.log10(Math.min(...good)), hi = Math.log10(Math.max(...good)), pad = Math.max(0.14, 0.08 * (hi - lo));
+  const r0 = lo - pad, r1 = hi + pad;
+  const within = steps => { const out = [];
+    for (let e = Math.floor(r0) - 1; e <= Math.ceil(r1); e++) for (const m of steps) { const v = Number((m * Math.pow(10, e)).toPrecision(3)), l = Math.log10(v); if (l >= r0 && l <= r1) out.push(v); }
+    return out; };
+  let t = within([1, 2, 5]);
+  if (t.length < 3) t = within([1, 1.5, 2, 3, 5, 7]);
+  if (t.length < 3) t = within([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9]);
+  return { type: "log", range: [r0, r1], tickvals: t, ticktext: t.map(String) };
+}
+const LAB = { disclosed: "disclosed by the company", estimate: "estimate (outside source or our arithmetic)", projection: "projection", speculation: "speculation" };
+function usdText(r) { return r.u == null ? "dollar figure not found" : (r.u < 10 ? r.u.toFixed(2) : r.u.toFixed(1)) + " billion dollars"; }
+function shareText(r) { return r.s == null ? "share not found" : r.s + "% of " + (r.m === "Industry" ? "the market" : "the maker's revenue"); }
+function makerName() { return maker === "All" ? "All makers together" : maker; }
+// The figure for one chart. k scales every size: about 1 on a phone held sideways (812 px box), 2.2 in the 1800 px export.
+function figure(which, k, W, exporting, H) {
+  H = H || W / 2.1;
+  const B = base();
+  if (exporting) B.font = Object.assign({}, B.font, { family: "Helvetica, Arial, sans-serif" });
+  const fs = { title: 15 * k, leg: 11.5 * k * 0.92, tick: 11 * k, axis: 12 * k, ann: 12 * k };
+  const sel = activeSeries(), traces = [], vals = [];
+  const lw = k < 0.8 ? 0.85 : k > 1.5 ? 1.6 : 1;
+  const mk = Math.max(3.5, 6 * Math.min(k, 1.5) * (k > 1.5 ? 0.9 : 1));
+  for (const S of sel.slice().sort((a, b) => (a.type === "nv") - (b.type === "nv"))) {
+    if (which === "pct" && S.type === "total") continue;
+    const color = css(S.cv);
+    const ok = r => which === "usd" ? r.u != null && r.u > 0 : r.s != null;
+    const full = S.rows.filter(r => !partial(r) && ok(r)).sort((a, b) => yr(a) - yr(b));
+    const part = which === "pct" ? S.rows.filter(r => partial(r) && ok(r)).sort((a, b) => yr(a) - yr(b)) : [];
+    const fill = r => r.l === "disclosed" ? color : "rgba(0,0,0,0)";
+    const hover = "<b>%{customdata[4]}</b><br>%{customdata[0]}<br>%{customdata[1]}<br>%{customdata[2]}<br>%{customdata[3]}<extra></extra>";
+    const cd = r => [periodText(r), usdText(r), shareText(r), LAB[r.l] || r.l, S.full];
+    if (full.length) {
+      const y0 = yr(full[0]), y1 = yr(full[full.length - 1]), xs = [], ys = [], cds = [], fills = [];
+      for (let y = y0; y <= y1; y++) {
+        const r = full.find(q => yr(q) === y);
+        xs.push(y); ys.push(r ? (which === "usd" ? r.u : r.s) : null); cds.push(r ? cd(r) : ["", "", "", "", S.full]); fills.push(r ? fill(r) : color);
+        if (r && which === "usd") vals.push(r.u);
+      }
+      traces.push({ type: "scatter", mode: "lines+markers", name: S.name, legendgroup: S.key, x: xs, y: ys, connectgaps: false,
+        line: { color, width: (S.type === "nv" ? 3.2 : S.type === "total" ? 1.4 : 2.1) * lw, dash: S.type === "total" ? "solid" : S.est ? "dash" : "solid" },
+        marker: { size: S.type === "total" ? mk * 0.75 : mk, color: fills, line: { color, width: 1.7 * Math.min(lw, 1.3) } }, customdata: cds, hovertemplate: hover });
+    }
+    if (part.length) {
+      traces.push({ type: "scatter", mode: "markers", name: S.name, legendgroup: S.key, showlegend: full.length === 0, x: part.map(yr), y: part.map(r => r.s),
+        marker: { symbol: "diamond", size: mk * (S.type === "nv" ? 2.3 : 1.7), color: part.map(fill), line: { color, width: 1.7 * Math.min(lw, 1.3) } }, customdata: part.map(cd), hovertemplate: hover });
+    }
+  }
+  let msg = null;
+  if (!sel.filter(s => !(which === "pct" && s.type === "total")).length) msg = "Nothing is on. Turn on a buyer.";
+  else if (!traces.length) msg = which === "usd" ? "No whole-year dollar figure was found for the buyers that are on. A gap stays a gap; see the percent chart and the table." : "No percent figure was found for the buyers that are on.";
+  const title = which === "usd"
+    ? `${makerName()}: dollars bought by each buyer, per year, log scale (solid disclosed, dashed estimate)`
+    : `${makerName()}: each buyer's percent of the maker's revenue, per year (solid disclosed, dashed estimate, diamond part of a year)`;
+  const L = Math.round(52 * k), R = Math.round(14 * k);
+  const room = W - 2 * 8 * k - L - R + 40 * k;
+  const wt = wrapTitle(title, W - 16 * k, fs.title);
+  const axisFont = { color: B.muted, size: fs.tick };
+  const t = text => ({ text, font: { color: B.muted, size: fs.axis }, standoff: 2 * k });
+  let yaxis, extra = {};
+  if (msg) {
+    yaxis = { visible: false };
+    const wm = wrapTitle(msg, 0.8 * (W - L - R), fs.ann * 1.1);
+    extra.annotations = [{ xref: "paper", yref: "paper", x: 0.5, y: 0.5, xanchor: "center", yanchor: "middle", showarrow: false, align: "center", text: wm.text, font: { size: fs.ann * 1.1, color: B.ink } }];
+  } else if (which === "usd") {
+    yaxis = Object.assign({ title: t("billion US dollars, log scale"), tickfont: axisFont, zeroline: false, gridcolor: B.grid }, logAxis(vals));
+  } else {
+    const mx = Math.max(10, ...traces.flatMap(tr => tr.y.filter(v => v != null)));
+    yaxis = { title: t("percent of the maker's revenue"), tickfont: axisFont, ticksuffix: "%", zeroline: true, zerolinecolor: B.muted, gridcolor: B.grid, range: [0, Math.ceil((mx * 1.12) / 5) * 5] };
+  }
+  const names = traces.filter(tr => tr.showlegend !== false).map(tr => tr.name);
+  const plan = legendPlan(names, room, fs.leg, k, exporting), rows = plan.rows;
+  let showLeg = names.length > 0 && !msg && (exporting || (W >= 560 && names.length <= 6)); // under 560 px, or with more than six lines, the coloured buyer buttons are the key
+  let legH = showLeg ? rows * Math.max(fs.leg * 1.42, 19) + 4 * k : 0;
+  if (showLeg && !exporting && legH > 0.4 * H) { showLeg = false; legH = 0; }
+  const titleH = wt.lines * fs.title * 1.25 + 8 * k;
+  const bottomAxis = fs.tick * 1.5 + fs.axis * 1.5 + 6 * k;
+  const layout = { paper_bgcolor: B.surface, plot_bgcolor: B.surface, font: Object.assign({}, B.font, { size: fs.tick }), hovermode: "closest", autosize: true, showlegend: showLeg,
+    title: { text: wt.text, x: 8 * k / W, xanchor: "left", xref: "container", y: 1 - (wt.lines * fs.title * 1.25 / 2 + 6 * k) / H, yanchor: "middle", yref: "container", font: { size: fs.title, color: B.ink, family: B.font.family } },
+    margin: { l: L, r: R, t: Math.round(titleH + 10 * k), b: Math.round(bottomAxis + legH + 4 * k), pad: 0 },
+    legend: { orientation: "h", x: 0, xanchor: "left", xref: "paper", y: 0, yref: "container", yanchor: "bottom", font: { size: fs.leg, color: B.ink }, tracegroupgap: 0, itemwidth: 30, itemclick: false, itemdoubleclick: false, ...(plan.entry ? { entrywidthmode: "pixels", entrywidth: plan.entry } : {}) },
+    xaxis: msg ? { visible: false } : { title: t("Year (Micron and Sandisk: fiscal year)"), gridcolor: B.grid, tickfont: axisFont, range: [2017.5, 2026.5], dtick: 1, tickformat: "d", automargin: false },
+    yaxis, hoverlabel: { bgcolor: B.surface, bordercolor: B.muted, font: { color: B.ink, family: B.font.family } } };
+  Object.assign(layout, extra);
+  // A picture with a tall legend grows taller, so the plot keeps at least half the usual height.
+  if (exporting && !msg) { const need = Math.ceil(legH + titleH + bottomAxis + 0.5 * W / 2.1 + 24 * k); if (need > H + 1) return figure(which, k, W, exporting, need); }
+  return { data: traces, layout, H };
+}
+const el = w => document.getElementById("chart-" + w);
+const chartW = w => el(w).clientWidth || 812;
+const chartH = w => el(w).clientHeight || 387;
+const scaleFor = w => Math.min(1.25, Math.max(0.6, w / 812));
+const last = { usd: { w: 0, h: 0, key: "" }, pct: { w: 0, h: 0, key: "" } };
+function drawChart(which) {
+  const w = chartW(which), h = chartH(which), f = figure(which, scaleFor(w), w, false, h);
+  last[which].w = w; last[which].h = h;
+  const key = f.layout.margin.b + "/" + f.layout.showlegend + "/" + f.data.length;
+  if (key !== last[which].key) { try { Plotly.purge("chart-" + which); } catch (e) {} }
+  last[which].key = key;
+  Plotly.react("chart-" + which, f.data, f.layout, { responsive: true, displayModeBar: false });
+  Plotly.Plots.resize("chart-" + which);
+}
+// ---- text blocks ----
+const FIND = {
+  "SK hynix": [
+    "<b>Nvidia is not named in the filing; the press says it is \"customer A\".</b> Customer A took 16.5% of 2024 revenue (10.90 trillion won, 8.0 billion dollars) and 23.9% of 2025 (23.26 trillion won, 16.4 billion dollars). In the first quarter of 2025 alone it was 27.13%. That is disclosed; the name is the estimate.",
+    "<b>Then the share fell, not the money.</b> Customer A was 14.80% of the first quarter of 2026 and 13.35% of the first half. In the first quarter that was still 7.78 trillion won (5.3 billion dollars) against 4.79 trillion (3.3 billion dollars) a year earlier, because total sales tripled.",
+    "<b>A second big buyer appeared.</b> \"Customer B\" is listed from the first quarter of 2026 at 12.43%, then 13.03% for the half; the press guesses Microsoft or Google (speculation, no company word). Together A and B were 26.38% in the first half of 2026, about what A alone was a year before (27.3%). Concentration did not fall much; it moved from one buyer to two.",
+    "<b>Where the sales are booked:</b> through the US sales entity 47.0% (2023), 63.4% (2024), 68.8% (2025), 64.7% (first quarter 2026); through the China entity 30.9%, 23.5%, 19.7%, 24.3%. This is a rough proxy for American against Chinese buyers.",
+    "<b>Huawei</b> was 11.4% of 2019 sales (press, about 3 trillion won) and nothing since 2020, when US rules stopped the supply.",
+    "<b>Long-term contracts:</b> SK hynix told analysts (second quarter of 2026) it had finished long-term supply agreements with about ten customers, with deposits (press report, not read in the original)."
+  ],
+  "Micron": [
+    "<b>What the annual report names:</b> Kingston (module maker) 10% to 12% in fiscal 2018, 2019, 2020 and 2022; Huawei 12% in fiscal 2019, then cut off in May 2019; WPG (distributor) 13% in fiscal 2021 and 11% in 2022.",
+    "<b>The unnamed biggest buyer:</b> 10% of fiscal 2024 (2.5 billion dollars) and 17% of fiscal 2025 (6.4 billion dollars), mostly inside the cloud memory unit. In fiscal 2026 no buyer reached 10%. Nobody has put a name on it in anything read here, so we do not say it is Nvidia.",
+    "<b>Cloud memory unit</b> (aimed at the big cloud companies and HBM): 1.9 billion dollars in fiscal 2023, 3.8 in 2024, 13.5 in 2025, 43.1 in 2026 (32% of revenue). With the core data center unit (37.6 billion, 28%) the data centre is about 60% of Micron's 133.2 billion dollars of fiscal 2026 revenue.",
+    "<b>The top ten buyers</b> are about half of revenue every year (fiscal 2024 to 2026): sales are spread over many names even as the total grows fivefold.",
+    "<b>Nvidia</b> says in its own annual report that it buys memory from SK hynix, Micron and Samsung. Micron's reports never name Nvidia as a buyer; the amount is not found."
+  ],
+  "Samsung": [
+    "<b>Memory buyers: not found.</b> Samsung lists only its five biggest customers for the whole company. In the first half of 2025 these were Apple, Deutsche Telekom, Techtronic, Supreme Electronics and Verizon (about 13% of sales). In the first half of 2026: Alphabet, Amazon, Apple, Techtronic and Supreme Electronics, about 25% (press, from the half-year report). The cloud companies replaced the phone carriers, but what each buys is not stated.",
+    "<b>Huawei</b> was 3.2% of Samsung's whole-company sales in 2019 (7.37 trillion won, 6.3 billion dollars; press). The memory part is not found.",
+    "<b>Samsung stopped stating its memory revenue</b> from the fourth quarter of 2025; Counterpoint estimated 37.1 trillion won (25.6 billion dollars) for that quarter.",
+    "<b>Nvidia</b> buys memory from Samsung (Nvidia's annual report); the share is not found. Citi (via Wccftech) put Samsung at about 37% of Apple's DRAM orders for the iPhone 17; another report says 60%."
+  ],
+  "CXMT": [
+    "<b>No buyer shares found.</b> The prospectus coverage names Alibaba Cloud, ByteDance, Tencent, Lenovo, Xiaomi, Transsion, Honor, OPPO and vivo as customers; none of the sources read gives a share or a top-five total.",
+    "<b>Product mix is the only buyer-type hint:</b> in 2025 phone memory (LPDDR) was 66% of revenue and PC and server memory (DDR) 32%; overseas sales were 3%. The home market is almost everything.",
+    "<b>Revenue (converted at yearly average rates):</b> 1.2 billion dollars in 2022, 1.3 in 2023, 3.4 in 2024, 8.6 in 2025; first quarter of 2026 was 50.8 billion yuan alone. Dollar figures here come from news reports of the prospectus, so they are estimates in this page's sense.",
+    "HP, Dell, Acer and ASUS were reported in February 2026 to be weighing CXMT chips, and Apple to be testing them (both unconfirmed)."
+  ],
+  "Sandisk": [
+    "<b>Sandisk (flash memory only, spun out of Western Digital in 2025)</b> reports no buyer above 10% in fiscal 2024, 2025 or 2026; its top ten are 41%, 40% and 44% of sales.",
+    "<b>Data center sales</b> went from 4.9% of revenue (0.3 billion dollars) in fiscal 2024 to 13.1% (1.0 billion) in 2025 and 25.5% (5.2 billion) in 2026, while total revenue tripled to 20.2 billion dollars."
+  ],
+  "All": [
+    "<b>Nvidia buys from all three big makers</b> (its own annual report names SK hynix, Micron and Samsung). The only size we can attach to it is at SK hynix: 8.0 billion dollars in 2024 and 16.4 billion in 2025, 16.5% and 23.9% of that company's sales, press-identified.",
+    "<b>The big-buyer picture is widening, not narrowing.</b> SK hynix now lists two buyers at about 13% each; Samsung's top five include Alphabet and Amazon; Micron's cloud unit is a third of its sales but no single buyer reached 10% in fiscal 2026.",
+    "<b>Industry view (Gartner, in the SK hynix prospectus):</b> servers and storage were 26.5% of the whole memory market in 2020 and 43.1% in 2025 (about 91 billion dollars: 43.1% of 143 billion for DRAM plus 68 billion for flash), with 51.9% projected for 2027. HBM was 33 billion dollars in 2025, 23% of DRAM sales.",
+    "<b>Huawei in 2019</b> shows what a single large buyer looked like before the AI boom: 12% of Micron, 11.4% of SK hynix, 3.2% of Samsung (whole company), about 11.8 billion dollars across the three, then cut off by US rules."
+  ]
+};
+const NOTE_USD = "Whole years only. Part-year figures (a quarter or half-year) are left out here because they cannot sit beside whole years; they are in the percent chart and the table.";
+const NOTE_PCT = "Shares are of the maker's own revenue, except \"Industry\" lines, which are of the whole memory market. For Samsung the shares are of the whole company, not memory alone. Hover a point for the exact number and its label.";
+function renderText() {
+  document.getElementById("findings").innerHTML = (FIND[maker] || []).map(t => `<li>${t}</li>`).join("");
+  document.getElementById("note-usd").textContent = NOTE_USD;
+  document.getElementById("note-pct").textContent = NOTE_PCT;
+  // table
+  const sel = SER.map(s => s.key);
+  const rows = ROWS.filter(r => sel.includes(r.m + "|" + r.b) && (r.u != null || r.s != null)).slice().sort((a, b) => (SER.findIndex(s => s.key === a.m + "|" + a.b) - SER.findIndex(s => s.key === b.m + "|" + b.b)) || (a.y < b.y ? -1 : a.y > b.y ? 1 : 0));
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  document.getElementById("tbl").innerHTML = "<tr><th>Buyer or segment</th><th>Year</th><th>Billion dollars</th><th>Percent</th><th>Label</th><th>Source</th></tr>" +
+    rows.map(r => `<tr><td>${esc(maker === "All" ? r.m + " · " + r.b : r.b)}</td><td class="num">${r.y}</td><td class="num">${r.u == null ? "not found" : r.u}</td><td class="num">${r.s == null ? "not found" : r.s}</td><td>${r.l}</td><td>${r.x ? `<a href="${esc(r.x)}" target="_blank" rel="noopener noreferrer">${esc(host(r.x))}</a>` : ""}</td></tr>`).join("");
+}
+let moreOpen = false;
+function renderChips() {
+  const box = document.getElementById("series");
+  box.innerHTML = "";
+  const btns = [];
+  for (const s of SER) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = s.name; b.style.setProperty("--c", `var(${s.cv})`);
+    if (s.est && s.type !== "total") b.classList.add("dashed");
+    b.setAttribute("aria-pressed", String(!!on[s.key]));
+    b.title = s.full;
+    b.dataset.more = s.def ? "0" : "1";
+    b.addEventListener("click", () => { on[s.key] = !on[s.key]; b.setAttribute("aria-pressed", String(on[s.key])); applyMore(); drawAll(false); });
+    box.appendChild(b); btns.push([s, b]);
+  }
+  const nMore = SER.filter(s => !s.def).length;
+  if (nMore) {
+    const t = document.createElement("button");
+    t.type = "button"; t.id = "morebtn"; t.className = "morebtn";
+    t.addEventListener("click", () => { moreOpen = !moreOpen; applyMore(); });
+    box.appendChild(t);
+  }
+  window.__btns = btns; applyMore();
+}
+function applyMore() {
+  const btns = window.__btns || [];
+  for (const [s, b] of btns) b.hidden = !s.def && !moreOpen && !on[s.key];
+  const t = document.getElementById("morebtn");
+  if (t) { const n = SER.filter(s => !s.def && !on[s.key]).length; t.textContent = moreOpen ? "Fewer buyers" : "More buyers and segments (" + n + ")"; t.hidden = !moreOpen && n === 0; }
+}
+function setMaker(m) {
+  maker = m; lsSet("mb.maker.v1", m);
+  for (const b of document.querySelectorAll("#chips-maker button")) b.setAttribute("aria-pressed", String(b.dataset.m === m));
+  SER = buildSeries(); on = {}; moreOpen = false;
+  for (const s of SER) on[s.key] = s.def;
+  renderChips(); renderText(); drawAll(false);
+}
+function drawAll() { drawChart("usd"); drawChart("pct"); }
+for (const b of document.querySelectorAll("#chips-maker button")) b.addEventListener("click", () => setMaker(b.dataset.m));
+// ---- copy / download PNG (1800 wide, the same shape as the box on screen) ----
+const EXP_W = 1800;
+function showOverlay(url, line) {
+  document.getElementById("ovline").textContent = line || "Press and hold the picture to copy or save it";
+  document.getElementById("ovimg").src = url;
+  document.getElementById("ov").classList.add("show");
+  document.getElementById("ovclose").focus();
+}
+const timers = {};
+function note(w, t) { const m = document.getElementById("msg-" + w); m.textContent = t; clearTimeout(timers[w]); timers[w] = setTimeout(() => { m.textContent = ""; }, 1800); }
+function dataUrlToBlob(u) {
+  const bin = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type: "image/png" });
+}
+function png(w) {
+  const f = figure(w, EXP_W / 812, EXP_W, true, Math.round(EXP_W * chartH(w) / chartW(w))), H = Math.round(f.H);
+  return Plotly.toImage({ data: f.data, layout: f.layout }, { format: "png", width: EXP_W, height: H, scale: 1 });
+}
+async function copyPng(w) {
+  const urlP = png(w), blobP = urlP.then(dataUrlToBlob);
+  urlP.catch(() => {}); blobP.catch(() => {});
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") throw new Error("no clipboard");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blobP })]);
+    note(w, "Copied");
+  } catch (e) {
+    try { showOverlay(await urlP); } catch (e2) { note(w, "Could not make the picture: " + ((e2 && e2.message) || e2)); }
+  }
+}
+let dlNs = null, dlP = null;
+function resolveDownloads() {
+  if (dlP) return dlP;
+  if (!(window.claude && typeof window.claude.use === "function")) return Promise.resolve(null);
+  dlP = Promise.resolve().then(() => window.claude.use("downloads")).then(n => { dlNs = n || null; return dlNs; }, () => null);
+  return dlP;
+}
+window.addEventListener("load", () => { resolveDownloads(); });
+const DL_FALLBACK = ["unavailable", "not_granted", "capability_disabled", "capability_removed"];
+let dlBusy = false;
+async function downloadPng(w) {
+  if (dlBusy) return; dlBusy = true;
+  try {
+    const d = new Date(), pad = n => String(n).padStart(2, "0");
+    const filename = `memory-buyers_${maker.toLowerCase().replace(/[^a-z0-9]+/g, "-")}_${w === "usd" ? "dollars" : "percent"}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.png`;
+    const urlP = png(w); urlP.catch(() => {});
+    const fallback = async () => { try { showOverlay(await urlP, "Press and hold, or right-click, the picture to save it"); } catch (e2) { note(w, "Could not make the picture: " + ((e2 && e2.message) || e2)); } };
+    const ns = dlNs || await resolveDownloads();
+    if (!ns || typeof ns.save !== "function") { await fallback(); return; }
+    let blob;
+    try { blob = dataUrlToBlob(await urlP); } catch (e2) { note(w, "Could not make the picture: " + ((e2 && e2.message) || e2)); return; }
+    try { const r = await ns.save({ filename, data: blob }); if (r && r.status === "saved") note(w, "Saved"); }
+    catch (e) { const code = e && e.code; if (code === "declined") note(w, "Not saved"); else if (code === "rate_limited") note(w, "A save prompt is already open"); else if (DL_FALLBACK.includes(code)) await fallback(); else note(w, "Could not save: " + ((e && e.message) || e)); }
+  } finally { dlBusy = false; }
+}
+for (const w of ["usd", "pct"]) {
+  document.getElementById("copy-" + w).addEventListener("click", () => copyPng(w));
+  document.getElementById("dl-" + w).addEventListener("click", () => downloadPng(w));
+}
+document.getElementById("ovclose").addEventListener("click", () => document.getElementById("ov").classList.remove("show"));
+document.getElementById("ov").addEventListener("click", e => { if (e.target.id === "ov") e.currentTarget.classList.remove("show"); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.getElementById("ov").classList.remove("show"); });
+// ---- start, and redraw whenever a box, the window or the theme changes ----
+setMaker(maker);
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(() => {
+    for (const w of ["usd", "pct"]) if (Math.abs(chartW(w) - last[w].w) > 1 || Math.abs(chartH(w) - last[w].h) > 1) drawChart(w);
+  });
+  ro.observe(document.querySelector(".chartbox"));
+  ro.observe(document.querySelectorAll(".chartbox")[1]);
+} else window.addEventListener("resize", drawAll);
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
