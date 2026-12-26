@@ -1,0 +1,371 @@
+<style id="figure-style">/* figure-style v2: tools/figure_style.py, one look for every figure's tooltips */
+:root { --fs-tip-bg: #ffffff; --fs-tip-ink: #1d2228; --fs-tip-line: #5d6670; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; } }
+:root[data-theme="dark"] { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; }
+.js-plotly-plot .hoverlayer .hovertext > path,
+.js-plotly-plot .hoverlayer .axistext > path { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .hovertext text,
+.js-plotly-plot .hoverlayer .axistext text { fill: var(--fs-tip-ink) !important; }
+.js-plotly-plot .hoverlayer .legend rect.bg { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .legend text { fill: var(--fs-tip-ink) !important; }
+</style>
+<script id="figure-tips">/* figure-tips v1: tools/figure_style.py, a tooltip shows only what differs among the points drawn (framework-design section 84) */
+(function () {
+  if (window.__figTips) return; window.__figTips = true;
+  var ORIG = typeof WeakMap === "function" ? new WeakMap() : null, MINE = ORIG ? new WeakMap() : null, busy = false;
+  var TOK = /%\{([^\s%{}:]*)(:[^}]*)?\}/g;
+  function get(v, i) { return Array.isArray(v) ? v[i] : v; }
+  function npts(t) { var n = 0; ["x", "y", "customdata", "text", "hovertext", "lat", "z"].forEach(function (k) { if (Array.isArray(t[k]) && t[k].length > n) n = t[k].length; });
+    if (Array.isArray(t.hovertemplate) && t.hovertemplate.length > n) n = t.hovertemplate.length; return n; }
+  function drawn(t) { return t && /^(scatter|scattergl|bar)?$/.test(t.type || "") && t.visible !== false && t.visible !== "legendonly" && !/^(skip|none)$/.test(t.hoverinfo || ""); }
+  function resolve(t, i, s) {   /* fill the per-point parts we can read here; a formatted or coordinate field stays a token (it varies) */
+    return String(s).replace(TOK, function (m, path, fmt) {
+      if (fmt) return m;
+      var mm = /^(customdata|text|hovertext|meta)(?:\[(\d+)\])?$/.exec(path); if (!mm) return m;
+      var v = mm[1] === "meta" ? t.meta : get(t[mm[1]], i); if (mm[2] !== undefined) v = v == null ? v : v[+mm[2]];
+      if (v == null || typeof v === "object") return m;
+      return String(v).replace(/%\{/g, "%&#123;"); });
+  }
+  function split(body) {   /* items: lines at <br>, then ", " outside parentheses, tags and tokens */
+    return body.split(/<br\s*\/?>/i).map(function (line) {
+      var out = [], d = 0, tag = 0, tok = 0, cur = "";
+      for (var k = 0; k < line.length; k++) { var c = line[k];
+        if (c === "%" && line[k + 1] === "{") tok++; else if (c === "}" && tok) tok--;
+        else if (c === "(") d++; else if (c === ")" && d) d--;
+        else if (c === "<") { var close = line[k + 1] === "/", nm = /^<\/?(\w+)/.exec(line.slice(k)); if (nm && /^(b|i|em|strong|span|sub|sup|a)$/i.test(nm[1])) tag += close ? -1 : 1; if (tag < 0) tag = 0; }
+        if (c === "," && line[k + 1] === " " && !d && !tag && !tok) { out.push(cur); cur = ""; k++; continue; }
+        cur += c; }
+      out.push(cur); return out; });
+  }
+  function tip(t, i) {   /* the tooltip of point i as [lines of items, extra or null], or null when it is not ours to read */
+    var s;
+    if (t.hovertemplate != null && t.hovertemplate !== "") s = get(t.hovertemplate, i);
+    else if (t.hoverinfo === "text") { s = get(t.hovertext, i); if (s == null) s = get(t.text, i); if (s == null) return null; s = String(s).replace(/%\{/g, "%&#123;") + "<extra></extra>"; }
+    else return null;
+    if (s == null) return null;
+    s = resolve(t, i, s);
+    var ex = null, m = /<extra>([\s\S]*?)<\/extra>/i.exec(s);
+    if (m) { ex = m[1]; s = s.slice(0, m.index) + s.slice(m.index + m[0].length); }
+    return [split(s), ex];
+  }
+  function remember(t) {
+    if (!ORIG) return;
+    var o = ORIG.get(t), w = MINE.get(t);
+    if (!o || !w || w.ht !== t.hovertemplate) { o = { ht: t.hovertemplate }; ORIG.set(t, o); }
+    else t.hovertemplate = o.ht;
+  }
+  function pass(data) {   /* returns the new hovertemplates per trace index ({} when nothing is cut) */
+    var T = [], total = 0, count = {}, exs = {}, nex = 0, out = {};
+    (data || []).forEach(function (t, ti) { if (!t || typeof t !== "object") return; remember(t); if (!drawn(t)) return;
+      var n = npts(t) || 1, P = [];
+      for (var i = 0; i < n; i++) { var q = tip(t, i); if (!q) { P = null; break; } P.push(q); }
+      if (!P) return;
+      T.push([ti, t, P]);
+      P.forEach(function (q) { total++; var seen = {};
+        q[0].forEach(function (line) { line.forEach(function (it) { var k = it.trim(); if (k && !seen[k]) { seen[k] = 1; count[k] = (count[k] || 0) + 1; } }); });
+        if (q[1]) { exs[q[1]] = 1; nex++; } }); });
+    if (total < 2) return out;
+    var exConst = nex === total && Object.keys(exs).length === 1;
+    function cut(it) { var k = it.trim(); return k && count[k] === total && !/%\{/.test(k) && !/:\s*(<\/\w+>\s*)*$/.test(k); }   /* a heading ending in ":" names the value after it: kept */
+    T.forEach(function (r) { var ti = r[0], t = r[1], P = r[2], any = false;
+      var H = P.map(function (q) {
+        var lines = q[0].map(function (line) { var keep = line.filter(function (it) { if (cut(it)) { any = true; return false; } return true; }); return keep.join(", "); })
+                        .filter(function (l, j, a) { return l.trim() !== "" || (a.length === 1); });
+        if (!lines.length || !lines.join("").trim()) lines = [q[0][0].join(", ")];
+        var ex = q[1] == null ? "" : "<extra>" + (exConst ? "" : q[1]) + "</extra>";
+        if (q[1] != null && exConst && q[1] !== "") any = true;
+        return lines.join("<br>") + (q[1] == null ? "" : ex); });
+      if (!any) return;
+      out[ti] = H.every(function (h) { return h === H[0]; }) ? H[0] : H; });
+    return out;
+  }
+  function applyTo(data) {
+    var o = pass(data);
+    Object.keys(o).forEach(function (ti) { var t = data[ti]; t.hovertemplate = o[ti]; if (MINE) MINE.set(t, { ht: t.hovertemplate }); });
+  }
+  function hook(gd, P) {
+    if (!gd || gd.__figTipsOn || typeof gd.on !== "function") return; gd.__figTipsOn = true;
+    gd.on("plotly_restyle", function (ev) { if (busy) return; var e = ev && ev[0]; if (!e || !("visible" in e)) return;
+      busy = true; try { var d = gd.data || [], before = d.map(function (t) { return t.hovertemplate; }); applyTo(d);
+        var idx = [], ht = []; d.forEach(function (t, i) { if (t.hovertemplate !== before[i]) { idx.push(i); ht.push(t.hovertemplate); } });
+        if (idx.length) P.__figOrig.restyle(gd, { hovertemplate: ht }, idx); } catch (err) {} busy = false; });
+  }
+  function wrap(P) {
+    if (!P || P.__figOrig) return P;
+    var orig = { newPlot: P.newPlot, react: P.react, restyle: P.restyle }; P.__figOrig = orig;
+    ["newPlot", "react"].forEach(function (k) { if (typeof orig[k] !== "function") return;
+      P[k] = function (gd, data, layout, config) {
+        var node = typeof gd === "string" ? document.getElementById(gd) : gd;
+        var d = data && !Array.isArray(data) && data.data ? data.data : data;
+        try { if (Array.isArray(d)) applyTo(d); } catch (err) {}
+        var r = orig[k].apply(P, arguments);
+        try { hook(node, P); } catch (err) {}
+        return r; }; });
+    return P;
+  }
+  if (window.Plotly) wrap(window.Plotly);
+  else { var store; try { Object.defineProperty(window, "Plotly", { configurable: true, enumerable: true, get: function () { return store; }, set: function (v) { store = wrap(v); } }); } catch (err) {} }
+  window.__figTipsPass = pass;
+})();
+</script>
+<title>DRAM spot against contract</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* Layout: a dashboard column. Three short lines, the chart, then the plain-words notes and the forecast table. */
+:root {
+  --bg: #f7f7f4; --surface: #ffffff; --ink: #1d2228; --muted: #5d6670; --grid: #e2e4e0; --rule: #c9ccc6; --chip: #eceee9;
+  --spot: #1f6fd1; --contract: #d2622a; --proxy: #b8860b; --band: #8a3fb8; --out: #2e8b57; --brk: #7a6a5c;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31;
+  --spot: #5b9cf0; --contract: #f08a50; --proxy: #e0b74a; --band: #c08ae8; --out: #5cc48a; --brk: #b8a898; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31;
+  --spot: #5b9cf0; --contract: #f08a50; --proxy: #e0b74a; --band: #c08ae8; --out: #5cc48a; --brk: #b8a898; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 16px 32px; }
+main { max-width: 1100px; margin: 0 auto; display: grid; gap: 12px; }
+[hidden] { display: none !important; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(21px, 3.2vw, 28px); line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 19px; margin: 10px 0 0; }
+p { margin: 0; max-width: 78ch; color: var(--muted); }
+p.lead { color: var(--ink); }
+p.lead b { font-weight: 600; }
+.three { display: grid; gap: 4px; }
+.tool { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tool button { font: 600 13px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+.tool button:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; }
+#copymsg { font-size: 13px; color: var(--muted); }
+#chartbox { position: relative; width: 100%; aspect-ratio: 2.1 / 1; min-height: 260px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+#chart { position: absolute; inset: 0; min-width: 0; }
+@media (max-width: 640px) { #chartbox { aspect-ratio: 0.9 / 1; min-height: 420px; } }
+/* A phone held sideways: the chart fills the screen height when scrolled to. */
+@media (max-height: 520px) and (min-width: 641px) { #chartbox { aspect-ratio: auto; height: calc(100vh - 24px); min-height: 300px; } }
+#ov { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.72); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+#ov.show { display: flex; }
+#ov img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 6px; background: var(--surface); object-fit: contain; }
+#ov p { color: #fff; text-align: center; max-width: none; margin: 0; }
+#ov button { font: 600 14px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule); border-radius: 999px; padding: 8px 20px; cursor: pointer; }
+ul, ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 84ch; color: var(--muted); }
+li b { color: var(--ink); font-weight: 600; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; font-size: 13.5px; min-width: 720px; width: 100%; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12.5px; position: sticky; top: 0; background: var(--surface); }
+td.q { font-family: var(--font-data); font-size: 12.5px; white-space: nowrap; }
+footer { font-size: 12.5px; color: var(--muted); max-width: 90ch; }
+footer code, code { font-family: var(--font-data); font-size: 12px; }
+</style>
+
+<main>
+  <h1>DRAM spot against contract prices</h1>
+  <div class="three">
+    <p class="lead"><b>The question:</b> how does the day-to-day spot price of ordinary memory chips (DRAM) relate to the monthly price big buyers pay, and how good are TrendForce's quarterly forecasts of that price?</p>
+    <p class="lead"><b>Why it matters:</b> ordinary memory is repriced monthly and drove most of SK hynix's 2026 profit; a turn shows first in spot and monthly prices.</p>
+    <p class="lead"><b>What it decides:</b> it is the watch list's first signal: which price to read first, and how much weight a TrendForce quarterly range deserves.</p>
+  </div>
+  <div class="tool" role="group" aria-label="Page tools">
+    <button id="copy" type="button">Copy chart as PNG</button><span id="copymsg" role="status" aria-live="polite"></span>
+  </div>
+  <div id="chartbox">
+    <div id="chart" role="img" aria-label="Log-scale line chart, 2016 to October 2026: DDR4 8Gb chip spot price (line), monthly contract price (steps), TrendForce quarterly forecast ranges (shaded) and reported outcomes (diamonds)"></div>
+  </div>
+  <div id="ov" role="dialog" aria-modal="true" aria-label="Chart picture">
+    <img id="ovimg" alt="The chart as a picture">
+    <p id="ovline">Press and hold the picture to copy or save it</p>
+    <button id="ovclose" type="button">Close</button>
+  </div>
+
+  <h2>What the chart shows</h2>
+  <ul>
+    <li><b>Same product, two prices.</b> Both lines are the price of one DDR4 8Gb memory chip in US dollars, so no index is needed; the axis is logarithmic (each doubling takes the same height) because the price rose about 30 times from March 2025 to September 2026 (spot 1.51 to 45.55). The 2016 to 2019 contract steps are a different measure, TrendForce's price of a PC memory module, divided to a 4GB equivalent and scaled by 0.232 so that June 2016 matches the chip's 2.9 dollars.</li>
+    <li><b>Spot usually turns first.</b> At bottoms it led the contract price by about 1 month (0, 1, 1, 1 and 4 months); at tops by 2 to 9 months (9, at least 3, 4 to 6, 2). Nine turns, sparse contract data: a tendency, not a rule. In August and September 2025 spot sat 13% to 14% under contract and then rose about 4 times in four months.</li>
+    <li><b>The gap tells the phase.</b> In upswings spot trades above contract (1.17 to 1.33 times in December 2020 to April 2021; 1.72 times in August 2026: 42.96 / 25.00). Near tops it sinks to or below contract (0.87 to 0.97 in late 2021 and 2022).</li>
+    <li><b>Forecasts follow, they do not lead.</b> In 8 of the 14 comparable quarters the outcome beat the first forecast by 5 points or more, always further in the direction the market was already moving (6 rises, 2 falls). A shaded band is TrendForce's first range applied to the prior quarter's contract price; the diamond is the outcome it reported later.</li>
+  </ul>
+
+  <h2>Sources and caveats, in plain words</h2>
+  <ul>
+    <li><b>What spot and contract mean.</b> Spot is the price of loose chips traded day to day between dealers, module makers and small buyers. Contract (TrendForce calls it the fixed price) is what Samsung, SK hynix and Micron agree with big buyers such as PC makers and cloud companies, for a month or a quarter. Spot is a thin market: consumer DRAM, the part spot mostly serves, is only 8% of DRAM bit consumption (TrendForce, September 2020). The share of volume that trades spot: not found.</li>
+    <li><b>Spot line.</b> Monthly average of the daily "mainstream chip" quote in DRAMeXchange's public Daily Express, 2,639 quotes, February 2016 to October 23rd, 2026 (October is a partial month). The quote's speed grade changed twice with a level break (December 2020, +18.4% in a day; December 2024, -17.0%); the line shows the raw quotes. <i>Label: disclosed.</i></li>
+    <li><b>Contract steps.</b> DRAMeXchange's monthly history is behind a login, so the months come from Korean press that quotes the monthly fixed price (48 chip months; 17 derived from reported percentage changes or carried flat as the press says; 4 from search summaries) and from TrendForce's contract page for July and August 2026. Many months are missing, so the line breaks where nothing was found, and December 2025 to June 2026 is blank. <i>Label: estimate (press), disclosed (TrendForce page).</i></li>
+    <li><b>Forecast bands.</b> TrendForce's range is a quarter-on-quarter change for a group of products (PC, server or all conventional DRAM), not for this one chip. The band shows what that change would mean if applied to the average contract price of the prior quarter (or the last known month); the diamond does the same with the outcome TrendForce reported later. The legacy DDR4 chip outran the group in 2025 (its 3Q25 average was 2.5 times its 2Q25 average against a forecast of +10 to +15%), so a band can look wrong for a reason that is about the product, not the forecast. Quarters without a contract price beforehand have no band (listed in the table). <i>Label: estimate.</i></li>
+    <li><b>Check before relying on a number.</b> TrendForce's 4Q26 range is +10 to +15% (September 30th, 2026). "About 20%" in a TrendForce News item of October 20th is attributed there to Commercial Times, not to TrendForce's research; a paid September 23rd bulletin says TrendForce lifted its outlook, which I could not read.</li>
+    <li><b>Not collected.</b> No demand estimates and no supply-minus-demand gaps (ruled out). The Internet Archive and TrendForce's paid reports could not be used. Full list, formulas and every source URL: <code>research/dram-spot-vs-contract.md</code> and <code>research/dram-spot-vs-contract.csv</code>.</li>
+  </ul>
+
+  <h2>Forecast and outcome, quarter by quarter</h2>
+  <p>Ranges are quarter-on-quarter changes in contract prices as TrendForce published them; "scope" says which products. "Chip contract" is the change of the DDR4 8Gb contract price measured in the quarter against the prior quarter (average of the known months; for 2016 to 2019 the rescaled module price), a cross-check on a single product.</p>
+  <div class="tablewrap"><table id="fc"></table></div>
+  <footer>Spot: DRAMeXchange Daily Express (public), fetched October 24th, 2026. Contract: TrendForce contract-price page and Korean press (Yonhap, Newsis, SBS Biz, Financial News and others). Forecasts and outcomes: TrendForce releases on dramexchange.com Market View and trendforce.com press center. Snapshot October 24th, 2026; refresh monthly.</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+const DATA = {"spot":[["2016-02",4.816,4,"2133"],["2016-03",4.699,22,"2133"],["2016-04",4.684,20,"2133"],["2016-05",4.13,21,"2133"],["2016-06",3.659,20,"2133"],["2016-07",3.637,21,"2133"],["2016-08",3.708,23,"2133"],["2016-09",3.918,19,"2133"],["2016-10",4.667,21,"2133"],["2016-11",5.153,22,"2133"],["2016-12",5.519,22,"2133"],["2017-01",6.313,18,"2133"],["2017-02",6.902,19,"2133"],["2017-03",6.835,22,"2133"],["2017-04",6.734,18,"2133"],["2017-05",6.382,20,"2133"],["2017-06",6.442,22,"2133"],["2017-07",7.002,21,"2133"],["2017-08",7.277,23,"2133"],["2017-09",7.745,21,"2133"],["2017-10",9.241,21,"2133"],["2017-11",9.572,23,"2133"],["2017-12",9.642,21,"2133"],["2018-01",9.588,22,"2133"],["2018-02",9.25,18,"2133"],["2018-03",9.055,22,"2133"],["2018-04",8.973,19,"2133"],["2018-05",8.789,22,"2133"],["2018-06",8.536,20,"2133"],["2018-07",7.991,22,"2133"],["2018-08",7.712,22,"2133"],["2018-09",7.379,17,"2133"],["2018-10",7.092,23,"2133"],["2018-11",6.794,21,"2133"],["2018-12",6.468,20,"2133"],["2019-01",6.056,22,"2133"],["2019-02",5.787,15,"2133"],["2019-03",5.045,21,"2133"],["2019-04",4.266,20,"2133"],["2019-05",3.737,22,"2133"],["2019-06",3.381,19,"2133"],["2019-07",3.388,23,"2400"],["2019-08",3.54,20,"2400"],["2019-09",3.262,20,"2400"],["2019-10",3.005,21,"2400"],["2019-11",2.811,21,"2400"],["2019-12",2.914,24,"2400"],["2020-01",3.237,17,"2400"],["2020-02",3.393,20,"2400"],["2020-03",3.543,22,"2400"],["2020-04",3.51,22,"2400"],["2020-05",3.171,21,"2400"],["2020-06",2.948,19,"2400"],["2020-07",2.676,28,"2400"],["2020-08",2.578,20,"2400"],["2020-09",2.89,21,"2400"],["2020-10",2.918,20,"2400"],["2020-11",2.816,21,"2400"],["2020-12",3.339,22,"2666"],["2021-01",3.74,21,"2666"],["2021-02",4.202,16,"2666"],["2021-03",5.182,23,"2666"],["2021-04",5.062,20,"2666"],["2021-05",4.833,21,"2666"],["2021-06",4.803,21,"2666"],["2021-07",4.773,21,"2666"],["2021-08",4.188,22,"2666"],["2021-09",3.737,20,"2666"],["2021-10",3.544,21,"2666"],["2021-11",3.227,22,"2666"],["2021-12",3.428,23,"2666"],["2022-01",3.727,20,"2666"],["2022-02",3.88,16,"2666"],["2022-03",3.849,23,"2666"],["2022-04",3.616,19,"2666"],["2022-05",3.425,21,"2666"],["2022-06",3.378,20,"2666"],["2022-07",3.113,21,"2666"],["2022-08",2.753,21,"2666"],["2022-09",2.514,22,"2666"],["2022-10",2.405,21,"2666"],["2022-11",2.157,22,"2666"],["2022-12",2.046,24,"2666"],["2023-01",1.943,17,"2666"],["2023-02",1.826,20,"2666"],["2023-03",1.712,24,"2666"],["2023-04",1.633,18,"2666"],["2023-05",1.575,21,"2666"],["2023-06",1.513,20,"2666"],["2023-07",1.49,19,"2666"],["2023-08",1.459,23,"2666"],["2023-09",1.476,20,"2666"],["2023-10",1.55,22,"2666"],["2023-11",1.657,20,"2666"],["2023-12",1.744,21,"2666"],["2024-01",1.867,22,"2666"],["2024-02",1.946,19,"2666"],["2024-03",1.935,20,"2666"],["2024-04",1.938,19,"2666"],["2024-05",1.93,22,"2666"],["2024-06",1.87,19,"2666"],["2024-07",1.974,22,"2666"],["2024-08",1.982,22,"2666"],["2024-09",1.963,20,"2666"],["2024-10",1.913,22,"2666"],["2024-11",1.839,21,"2666"],["2024-12",1.47,22,"3200"],["2025-01",1.463,16,"3200"],["2025-02",1.45,20,"3200"],["2025-03",1.506,20,"3200"],["2025-04",1.697,21,"3200"],["2025-05",2.187,21,"3200"],["2025-06",3.548,14,"3200"],["2025-07",5.101,17,"3200"],["2025-08",4.92,19,"3200"],["2025-09",5.453,21,"3200"],["2025-10",7.828,21,"3200"],["2025-11",12.781,20,"3200"],["2025-12",19.691,23,"3200"],["2026-01",28.523,21,"3200"],["2026-02",31.364,14,"3200"],["2026-03",33.653,22,"3200"],["2026-04",33.071,20,"3200"],["2026-05",32.645,20,"3200"],["2026-06",35.705,21,"3200"],["2026-07",39.605,23,"3200"],["2026-08",42.955,21,"3200"],["2026-09",45.55,20,"3200"],["2026-10",46.333,15,"3200"]],"chip":[["2016-06",2.9,"Korean press quoting DRAMeXchange"],["2018-09",8.19,"Korean press quoting DRAMeXchange"],["2019-12",2.81,"press, derived or carried flat"],["2020-01",2.84,"press, derived or carried flat"],["2020-02",2.88,"press, derived or carried flat"],["2020-03",2.94,"Korean press quoting DRAMeXchange"],["2020-04",3.29,"Korean press quoting DRAMeXchange"],["2020-05",3.31,"Korean press quoting DRAMeXchange"],["2020-06",3.31,"Korean press quoting DRAMeXchange"],["2020-09",3.13,"press, derived or carried flat"],["2020-10",2.85,"press, derived or carried flat"],["2020-11",2.85,"press, derived or carried flat"],["2020-12",2.85,"Korean press quoting DRAMeXchange"],["2021-01",3.0,"Korean press quoting DRAMeXchange"],["2021-04",3.8,"Korean press quoting DRAMeXchange"],["2021-07",4.1,"Korean press quoting DRAMeXchange"],["2021-10",3.71,"Korean press quoting DRAMeXchange"],["2021-11",3.71,"Korean press quoting DRAMeXchange"],["2022-01",3.41,"Korean press quoting DRAMeXchange"],["2022-06",3.35,"press, derived or carried flat"],["2022-07",2.88,"Korean press quoting DRAMeXchange"],["2022-08",2.85,"Korean press quoting DRAMeXchange"],["2022-09",2.85,"Korean press quoting DRAMeXchange"],["2022-10",2.21,"Korean press quoting DRAMeXchange"],["2023-03",1.81,"press, derived or carried flat"],["2023-04",1.45,"press, derived or carried flat"],["2023-05",1.4,"Korean press quoting DRAMeXchange"],["2023-06",1.36,"Korean press quoting DRAMeXchange"],["2023-08",1.3,"Korean press quoting DRAMeXchange"],["2023-09",1.3,"Korean press quoting DRAMeXchange"],["2023-12",1.65,"press, derived or carried flat"],["2024-01",1.8,"Korean press quoting DRAMeXchange"],["2024-10",1.7,"press, derived or carried flat"],["2024-11",1.35,"press, derived or carried flat"],["2024-12",1.35,"press, derived or carried flat"],["2025-01",1.35,"press, derived or carried flat"],["2025-02",1.35,"press, derived or carried flat"],["2025-03",1.35,"press, derived or carried flat"],["2025-04",1.65,"press, from a search summary"],["2025-05",2.1,"press, from a search summary"],["2025-06",2.6,"press, from a search summary"],["2025-07",3.9,"press, from a search summary"],["2025-08",5.7,"press, derived or carried flat"],["2025-09",6.3,"Korean press quoting DRAMeXchange"],["2025-10",7.0,"Korean press quoting DRAMeXchange"],["2025-11",8.1,"Korean press quoting DRAMeXchange"],["2026-07",24.0,"TrendForce page"],["2026-08",25.0,"TrendForce page"]],"mod":[["2016-06",2.9,"DDR3 4GB module",12.5,1],["2016-08",3.132,"4GB module (DDR3 and DDR4)",13.5,1],["2016-09",3.364,"PC DRAM 4GB module",14.5,1],["2016-10",4.06,"4GB PC DRAM module",17.5,1],["2016-11",4.176,"4GB PC DRAM module",18.0,1],["2017-01",5.8,"DDR3 4GB module",25.0,1],["2017-04",6.264,"4GB DDR4 module",27.0,3],["2018-01",7.656,"PC DRAM module (4GB)",33.0,1],["2018-04",7.888,"PC DRAM module (4GB)",34.0,1],["2018-07",8.004,"4GB PC DRAM module",34.5,3],["2018-10",7.192,"4GB PC DRAM module",31.0,2],["2018-12",6.96,"4GB PC DRAM module",30.0,1],["2019-01",5.8,"8GB PC DRAM module / 2",50,1],["2019-04",3.654,"8GB PC DRAM module / 2",31.5,3],["2019-06",3.306,"8GB PC DRAM module / 2",28.5,1],["2019-07",2.958,"8GB PC DRAM module / 2",25.5,1],["2019-08",2.958,"8GB PC DRAM module / 2",25.5,1],["2019-09",2.958,"8GB PC DRAM module / 2",25.5,1]],"bands":[{"q":"3Q16","x0":"2016-07-01","x1":"2016-10-01","lo":3.016,"hi":3.132,"olo":null,"ohi":null,"text":"<b>3Q16 forecast</b> (Jul 5, 2016)<br>PC DRAM / DRAM contract prices<br>+4 to +8% QoQ<br>Later outcome: not found<br>Applied to the last known month, Jun 2016: 2.90 dollars<br>DDR4 contract price measured in the quarter: +12.0% (Aug 2016, Sep 2016)"},{"q":"4Q16","x0":"2016-10-01","x1":"2017-01-01","lo":3.573,"hi":3.573,"olo":4.222,"ohi":4.222,"text":"<b>4Q16 forecast</b> (Sep 6, 2016)<br>DRAM contract prices (PC DRAM 4GB modules +15% to US$15)<br>over +10% QoQ<br>Revised Oct 3, 2016: over +30%<br>Revised Nov 17, 2016: over +30%<br><b>Reported later</b> (Feb 14, 2017): over +30%<br>Applied to the average of Aug 2016, Sep 2016: 3.25 dollars<br>DDR4 contract price measured in the quarter: +26.8% (Oct 2016, Nov 2016)"},{"q":"1Q17","x0":"2017-01-01","x1":"2017-04-01","lo":4.736,"hi":4.736,"olo":5.765,"ohi":5.765,"text":"<b>1Q17 forecast</b> (Nov 22, 2016)<br>PC DRAM modules<br>+15% QoQ<br>Revised Jan 4, 2017: +30%<br>Revised Feb 14, 2017: +40%<br><b>Reported later</b> (Aug 7, 2017): +40%<br>Applied to the average of Oct 2016, Nov 2016: 4.12 dollars<br>DDR4 contract price measured in the quarter: +40.8% (Jan 2017)"},{"q":"2Q17","x0":"2017-04-01","x1":"2017-07-01","lo":6.525,"hi":6.525,"olo":6.38,"ohi":6.38,"text":"<b>2Q17 forecast</b> (Apr 13, 2017)<br>PC DRAM modules (4GB DDR4)<br>+12.5% QoQ<br><b>Reported later</b> (Aug 7, 2017): over +10%<br>Applied to the last known month, Jan 2017: 5.80 dollars<br>DDR4 contract price measured in the quarter: +8.0% (Apr 2017)"},{"q":"3Q17","x0":"2017-07-01","x1":"2017-10-01","lo":6.452,"hi":6.765,"olo":6.577,"ohi":6.577,"text":"<b>3Q17 forecast</b> (Jun 15, 2017)<br>Server DRAM modules<br>+3 to +8% QoQ<br><b>Reported later</b> (Nov 13, 2017): +5%<br>Applied to the last known month, Apr 2017: 6.26 dollars"},{"q":"4Q17","x0":"2017-10-01","x1":"2018-01-01","lo":null,"hi":null,"olo":null,"ohi":null,"text":"<b>4Q17 forecast</b> (Nov 13, 2017)<br>Overall DRAM (average of products)<br>+10% QoQ<br><b>Reported later</b> (Feb 13, 2018): +5 to +10%<br>No contract price before this quarter, so no band is drawn"},{"q":"3Q18","x0":"2018-07-01","x1":"2018-10-01","lo":8.046,"hi":8.046,"olo":7.967,"ohi":8.046,"text":"<b>3Q18 forecast</b> (Sep 3, 2018)<br>PC DRAM<br>+2% QoQ<br><b>Reported later</b> (Oct 9, 2018): +1 to +2%<br>Applied to the last known month, Apr 2018: 7.89 dollars<br>DDR4 contract price measured in the quarter: +2.6% (Jul 2018, Sep 2018)"},{"q":"4Q18","x0":"2018-10-01","x1":"2019-01-01","lo":7.692,"hi":7.692,"olo":7.287,"ohi":7.287,"text":"<b>4Q18 forecast</b> (Sep 26, 2018)<br>DRAM products (quotations)<br>-5% QoQ<br>Revised Oct 9, 2018: -5%<br>Revised Dec 4, 2018: -8%<br><b>Reported later</b> (Feb 19, 2019): -10%<br>Applied to the average of Jul 2018, Sep 2018: 8.10 dollars<br>DDR4 contract price measured in the quarter: -12.6% (Oct 2018, Dec 2018)"},{"q":"1Q19","x0":"2019-01-01","x1":"2019-04-01","lo":6.368,"hi":6.368,"olo":4.953,"ohi":4.953,"text":"<b>1Q19 forecast</b> (Dec 4, 2018)<br>PC DRAM<br>over -10% QoQ<br>Revised Jan 15, 2019: -20%<br>Revised Feb 19, 2019: -25%<br><b>Reported later</b> (Mar 5, 2019): -30%<br>Applied to the average of Oct 2018, Dec 2018: 7.08 dollars<br>DDR4 contract price measured in the quarter: -18.0% (Jan 2019)"},{"q":"2Q19","x0":"2019-04-01","x1":"2019-07-01","lo":4.93,"hi":4.93,"olo":null,"ohi":null,"text":"<b>2Q19 forecast</b> (Feb 19, 2019)<br>Mainstream DRAM products (average)<br>-15% QoQ<br>Later outcome: not found<br>Applied to the last known month, Jan 2019: 5.80 dollars<br>DDR4 contract price measured in the quarter: -40.0% (Apr 2019, Jun 2019)"},{"q":"3Q19","x0":"2019-07-01","x1":"2019-10-01","lo":2.958,"hi":2.958,"olo":2.819,"ohi":2.819,"text":"<b>3Q19 forecast</b> (Jun 6, 2019)<br>DRAM prices (quotations)<br>-15% QoQ<br><b>Reported later</b> (Aug 8, 2019): -19%<br>Applied to the average of Apr 2019, Jun 2019: 3.48 dollars<br>DDR4 contract price measured in the quarter: -15.0% (Jul 2019, Aug 2019, Sep 2019)"},{"q":"4Q19","x0":"2019-10-01","x1":"2020-01-01","lo":2.81,"hi":2.81,"olo":null,"ohi":null,"text":"<b>4Q19 forecast</b> (Nov 11, 2019)<br>DRAM ASP<br>-5% QoQ<br>Later outcome: not found<br>Applied to the average of Jul 2019, Aug 2019, Sep 2019: 2.96 dollars<br>DDR4 contract price measured in the quarter: -5.0% (Dec 2019)"},{"q":"1Q20","x0":"2020-01-01","x1":"2020-04-01","lo":2.81,"hi":2.951,"olo":2.81,"ohi":2.951,"text":"<b>1Q20 forecast</b> (Jan 8, 2020)<br>DRAM (server ASP +5%; specialty DDR3/DDR4 0 to +5%)<br>+0 to +5% QoQ<br><b>Reported later</b> (May 13, 2020): +0 to +5%<br>Applied to the last known month, Dec 2019: 2.81 dollars<br>DDR4 contract price measured in the quarter: +2.7% (Jan 2020, Feb 2020, Mar 2020)"},{"q":"2Q20","x0":"2020-04-01","x1":"2020-07-01","lo":3.464,"hi":3.464,"olo":3.176,"ohi":3.176,"text":"<b>2Q20 forecast</b> (Mar 10, 2020)<br>Server DRAM<br>+20% QoQ<br><b>Reported later</b> (Aug 19, 2020): +10%<br>Applied to the average of Jan 2020, Feb 2020, Mar 2020: 2.89 dollars<br>DDR4 contract price measured in the quarter: +14.4% (Apr 2020, May 2020, Jun 2020)"},{"q":"4Q20","x0":"2020-10-01","x1":"2021-01-01","lo":2.567,"hi":2.723,"olo":2.817,"ohi":2.973,"text":"<b>4Q20 forecast</b> (Sep 16, 2020)<br>Server DRAM<br>-18 to -13% QoQ<br><b>Reported later</b> (Mar 4, 2021): -10 to -5%<br>Applied to the last known month, Sep 2020: 3.13 dollars<br>DDR4 contract price measured in the quarter: -8.9% (Oct 2020, Nov 2020, Dec 2020)"},{"q":"2Q21","x0":"2021-04-01","x1":"2021-07-01","lo":3.39,"hi":3.54,"olo":3.75,"ohi":3.75,"text":"<b>2Q21 forecast</b> (Mar 16, 2021)<br>Overall DRAM (PC DRAM 13-18%)<br>+13 to +18% QoQ<br>Revised Apr 20, 2021: +18 to +23%<br><b>Reported later</b> (Aug 10, 2021): +25%<br>Applied to the last known month, Jan 2021: 3.00 dollars<br>DDR4 contract price measured in the quarter: +26.7% (Apr 2021)"},{"q":"3Q21","x0":"2021-07-01","x1":"2021-10-01","lo":3.914,"hi":4.104,"olo":3.914,"ohi":4.104,"text":"<b>3Q21 forecast</b> (Jun 8, 2021)<br>Overall DRAM (PC DRAM 3-8%)<br>+3 to +8% QoQ<br><b>Reported later</b> (Aug 10, 2021): +3 to +8%<br>Applied to the last known month, Apr 2021: 3.80 dollars<br>DDR4 contract price measured in the quarter: +7.9% (Jul 2021)"},{"q":"4Q21","x0":"2021-10-01","x1":"2022-01-01","lo":3.772,"hi":3.977,"olo":null,"ohi":null,"text":"<b>4Q21 forecast</b> (Sep 22, 2021)<br>Overall DRAM (PC DRAM -5 to -10%)<br>-8 to -3% QoQ<br>Later outcome: not found<br>Applied to the last known month, Jul 2021: 4.10 dollars<br>DDR4 contract price measured in the quarter: -9.5% (Oct 2021, Nov 2021)"},{"q":"2Q22","x0":"2022-04-01","x1":"2022-07-01","lo":3.24,"hi":3.41,"olo":null,"ohi":null,"text":"<b>2Q22 forecast</b> (Mar 28, 2022)<br>Overall DRAM (PC DRAM -3 to -8%)<br>-5 to +0% QoQ<br>Later outcome: not found<br>Applied to the last known month, Jan 2022: 3.41 dollars<br>DDR4 contract price measured in the quarter: -1.8% (Jun 2022)"},{"q":"3Q22","x0":"2022-07-01","x1":"2022-10-01","lo":3.015,"hi":3.015,"olo":2.848,"ohi":3.015,"text":"<b>3Q22 forecast</b> (Jul 4, 2022)<br>Overall DRAM (PC DRAM -5 to -10%)<br>-10% QoQ<br><b>Reported later</b> (Nov 16, 2022): -15 to -10%<br>Applied to the last known month, Jun 2022: 3.35 dollars<br>DDR4 contract price measured in the quarter: -14.6% (Jul 2022, Aug 2022, Sep 2022)"},{"q":"4Q22","x0":"2022-10-01","x1":"2023-01-01","lo":2.345,"hi":2.488,"olo":2.059,"ohi":2.202,"text":"<b>4Q22 forecast</b> (Sep 22, 2022)<br>Overall DRAM (DDR4 and DDR5)<br>-18 to -13% QoQ<br><b>Reported later</b> (Mar 2, 2023): -28 to -23%<br>Applied to the average of Jul 2022, Aug 2022, Sep 2022: 2.86 dollars<br>DDR4 contract price measured in the quarter: -22.7% (Oct 2022)"},{"q":"2Q23","x0":"2023-04-01","x1":"2023-07-01","lo":1.448,"hi":1.538,"olo":null,"ohi":null,"text":"<b>2Q23 forecast</b> (May 9, 2023)<br>PC DRAM / server DRAM<br>-20 to -15% QoQ<br>Later outcome: not found<br>Applied to the last known month, Mar 2023: 1.81 dollars<br>DDR4 contract price measured in the quarter: -22.5% (Apr 2023, May 2023, Jun 2023)"},{"q":"4Q23","x0":"2023-10-01","x1":"2024-01-01","lo":1.339,"hi":1.404,"olo":null,"ohi":null,"text":"<b>4Q23 forecast</b> (Oct 13, 2023)<br>All DRAM<br>+3 to +8% QoQ<br>Revised Dec 4, 2023: +13 to +18%<br>Later outcome: not found<br>Applied to the average of Aug 2023, Sep 2023: 1.30 dollars<br>DDR4 contract price measured in the quarter: +26.9% (Dec 2023)"},{"q":"1Q24","x0":"2024-01-01","x1":"2024-04-01","lo":1.864,"hi":1.947,"olo":null,"ohi":null,"text":"<b>1Q24 forecast</b> (Jan 8, 2024)<br>All DRAM<br>+13 to +18% QoQ<br>Revised Mar 5, 2024: +20%<br>Later outcome: not found<br>Applied to the last known month, Dec 2023: 1.65 dollars<br>DDR4 contract price measured in the quarter: +9.1% (Jan 2024)"},{"q":"2Q24","x0":"2024-04-01","x1":"2024-07-01","lo":1.854,"hi":1.944,"olo":2.034,"ohi":2.124,"text":"<b>2Q24 forecast</b> (Mar 26, 2024)<br>All DRAM<br>+3 to +8% QoQ<br>Revised May 7, 2024: +13 to +18%<br><b>Reported later</b> (Aug 15, 2024): +13 to +18%<br>Applied to the last known month, Jan 2024: 1.80 dollars"},{"q":"3Q24","x0":"2024-07-01","x1":"2024-10-01","lo":null,"hi":null,"olo":null,"ohi":null,"text":"<b>3Q24 forecast</b> (Jun 27, 2024)<br>Overall DRAM (conventional DRAM +5-10%)<br>+8 to +13% QoQ<br>Revised Aug 15, 2024: +8 to +13%<br>Later outcome: not found<br>No contract price before this quarter, so no band is drawn"},{"q":"4Q24","x0":"2024-10-01","x1":"2025-01-01","lo":null,"hi":null,"olo":null,"ohi":null,"text":"<b>4Q24 forecast</b> (Oct 9, 2024)<br>Conventional DRAM (overall incl. HBM +8-13%)<br>+0 to +5% QoQ<br>Later outcome: not found<br>No contract price before this quarter, so no band is drawn"},{"q":"1Q25","x0":"2025-01-01","x1":"2025-04-01","lo":1.276,"hi":1.35,"olo":null,"ohi":null,"text":"<b>1Q25 forecast</b> (Dec 30, 2024)<br>Conventional DRAM (incl. HBM 0 to -5%)<br>-13 to -8% QoQ<br>Later outcome: not found<br>Applied to the average of Oct 2024, Nov 2024, Dec 2024: 1.47 dollars<br>DDR4 contract price measured in the quarter: -8.0% (Jan 2025, Feb 2025, Mar 2025)"},{"q":"2Q25","x0":"2025-04-01","x1":"2025-07-01","lo":1.282,"hi":1.35,"olo":null,"ohi":null,"text":"<b>2Q25 forecast</b> (Mar 25, 2025)<br>Conventional DRAM (incl. HBM +3-8%)<br>-5 to +0% QoQ<br>Revised Apr 17, 2025: no range in the free text<br>Later outcome: not found<br>Applied to the average of Jan 2025, Feb 2025, Mar 2025: 1.35 dollars<br>DDR4 contract price measured in the quarter: +56.8% (Apr 2025, May 2025, Jun 2025)"},{"q":"3Q25","x0":"2025-07-01","x1":"2025-10-01","lo":2.329,"hi":2.435,"olo":null,"ohi":null,"text":"<b>3Q25 forecast</b> (Jul 7, 2025)<br>Conventional DRAM (consumer DDR4 +40-45%)<br>+10 to +15% QoQ<br>Revised Aug 11, 2025: +85 to +90%<br>Later outcome: not found<br>Applied to the average of Apr 2025, May 2025, Jun 2025: 2.12 dollars<br>DDR4 contract price measured in the quarter: +150.4% (Jul 2025, Aug 2025, Sep 2025)"},{"q":"4Q25","x0":"2025-10-01","x1":"2026-01-01","lo":5.724,"hi":5.989,"olo":7.685,"ohi":7.95,"text":"<b>4Q25 forecast</b> (Sep 24, 2025)<br>Conventional DRAM (incl. HBM +13-18% at first)<br>+8 to +13% QoQ<br>Revised Oct 29, 2025: +18 to +23%<br>Revised Nov 26, 2025: +45 to +50%<br><b>Reported later</b> (Feb 26, 2026): +45 to +50%<br>Applied to the average of Jul 2025, Aug 2025, Sep 2025: 5.30 dollars<br>DDR4 contract price measured in the quarter: +42.5% (Oct 2025, Nov 2025)"},{"q":"1Q26","x0":"2026-01-01","x1":"2026-04-01","lo":11.703,"hi":12.08,"olo":14.572,"ohi":14.949,"text":"<b>1Q26 forecast</b> (Jan 5, 2026)<br>Conventional DRAM<br>+55 to +60% QoQ<br>Revised Feb 2, 2026: +90 to +95%<br><b>Reported later</b> (Jun 1, 2026): +93 to +98%<br>Applied to the average of Oct 2025, Nov 2025: 7.55 dollars"},{"q":"2Q26","x0":"2026-04-01","x1":"2026-07-01","lo":null,"hi":null,"olo":null,"ohi":null,"text":"<b>2Q26 forecast</b> (Mar 31, 2026)<br>Conventional DRAM<br>+58 to +63% QoQ<br>Later outcome: not found<br>No contract price before this quarter, so no band is drawn"},{"q":"3Q26","x0":"2026-07-01","x1":"2026-10-01","lo":null,"hi":null,"olo":null,"ohi":null,"text":"<b>3Q26 forecast</b> (Jul 3, 2026)<br>Conventional DRAM (PC DRAM 15-20% -> 18-23%)<br>+13 to +18% QoQ<br>Later outcome: not found<br>No contract price before this quarter, so no band is drawn"},{"q":"4Q26","x0":"2026-10-01","x1":"2027-01-01","lo":26.95,"hi":28.175,"olo":null,"ohi":null,"text":"<b>4Q26 forecast</b> (Sep 30, 2026)<br>Conventional DRAM<br>+10 to +15% QoQ<br>Later outcome: not found<br>Applied to the average of Jul 2026, Aug 2026: 24.50 dollars"}],"table":[{"q":"3Q16","scope":"PC DRAM / DRAM contract prices","first":"Jul 5, 2016: +4 to +8%","revs":"-","out":"not found","meas":"+12.0%"},{"q":"4Q16","scope":"DRAM contract prices (PC DRAM 4GB modules +15% to US$15)","first":"Sep 6, 2016: over +10%","revs":"Oct 3, 2016: over +30%; Nov 17, 2016: over +30%","out":"over +30% (Feb 14, 2017)","meas":"+26.8%"},{"q":"1Q17","scope":"PC DRAM modules","first":"Nov 22, 2016: +15%","revs":"Jan 4, 2017: +30%; Feb 14, 2017: +40%","out":"+40% (Aug 7, 2017)","meas":"+40.8%"},{"q":"2Q17","scope":"PC DRAM modules (4GB DDR4)","first":"Apr 13, 2017: +12.5%","revs":"-","out":"over +10% (Aug 7, 2017)","meas":"+8.0%"},{"q":"3Q17","scope":"Server DRAM modules","first":"Jun 15, 2017: +3 to +8%","revs":"-","out":"+5% (Nov 13, 2017)","meas":"-"},{"q":"4Q17","scope":"Overall DRAM (average of products)","first":"Nov 13, 2017: +10%","revs":"-","out":"+5 to +10% (Feb 13, 2018)","meas":"-"},{"q":"3Q18","scope":"PC DRAM","first":"Sep 3, 2018: +2%","revs":"-","out":"+1 to +2% (Oct 9, 2018)","meas":"+2.6%"},{"q":"4Q18","scope":"DRAM products (quotations)","first":"Sep 26, 2018: -5%","revs":"Oct 9, 2018: -5%; Dec 4, 2018: -8%","out":"-10% (Feb 19, 2019)","meas":"-12.6%"},{"q":"1Q19","scope":"PC DRAM","first":"Dec 4, 2018: over -10%","revs":"Jan 15, 2019: -20%; Feb 19, 2019: -25%","out":"-30% (Mar 5, 2019)","meas":"-18.0%"},{"q":"2Q19","scope":"Mainstream DRAM products (average)","first":"Feb 19, 2019: -15%","revs":"-","out":"not found","meas":"-40.0%"},{"q":"3Q19","scope":"DRAM prices (quotations)","first":"Jun 6, 2019: -15%","revs":"-","out":"-19% (Aug 8, 2019)","meas":"-15.0%"},{"q":"4Q19","scope":"DRAM ASP","first":"Nov 11, 2019: -5%","revs":"-","out":"not found","meas":"-5.0%"},{"q":"1Q20","scope":"DRAM (server ASP +5%; specialty DDR3/DDR4 0 to +5%)","first":"Jan 8, 2020: +0 to +5%","revs":"-","out":"+0 to +5% (May 13, 2020)","meas":"+2.7%"},{"q":"2Q20","scope":"Server DRAM","first":"Mar 10, 2020: +20%","revs":"-","out":"+10% (Aug 19, 2020)","meas":"+14.4%"},{"q":"4Q20","scope":"Server DRAM","first":"Sep 16, 2020: -18 to -13%","revs":"-","out":"-10 to -5% (Mar 4, 2021)","meas":"-8.9%"},{"q":"2Q21","scope":"Overall DRAM (PC DRAM 13-18%)","first":"Mar 16, 2021: +13 to +18%","revs":"Apr 20, 2021: +18 to +23%","out":"+25% (Aug 10, 2021)","meas":"+26.7%"},{"q":"3Q21","scope":"Overall DRAM (PC DRAM 3-8%)","first":"Jun 8, 2021: +3 to +8%","revs":"-","out":"+3 to +8% (Aug 10, 2021)","meas":"+7.9%"},{"q":"4Q21","scope":"Overall DRAM (PC DRAM -5 to -10%)","first":"Sep 22, 2021: -8 to -3%","revs":"-","out":"not found","meas":"-9.5%"},{"q":"2Q22","scope":"Overall DRAM (PC DRAM -3 to -8%)","first":"Mar 28, 2022: -5 to +0%","revs":"-","out":"not found","meas":"-1.8%"},{"q":"3Q22","scope":"Overall DRAM (PC DRAM -5 to -10%)","first":"Jul 4, 2022: -10%","revs":"-","out":"-15 to -10% (Nov 16, 2022)","meas":"-14.6%"},{"q":"4Q22","scope":"Overall DRAM (DDR4 and DDR5)","first":"Sep 22, 2022: -18 to -13%","revs":"-","out":"-28 to -23% (Mar 2, 2023)","meas":"-22.7%"},{"q":"2Q23","scope":"PC DRAM / server DRAM","first":"May 9, 2023: -20 to -15%","revs":"-","out":"not found","meas":"-22.5%"},{"q":"4Q23","scope":"All DRAM","first":"Oct 13, 2023: +3 to +8%","revs":"Dec 4, 2023: +13 to +18%","out":"not found","meas":"+26.9%"},{"q":"1Q24","scope":"All DRAM","first":"Jan 8, 2024: +13 to +18%","revs":"Mar 5, 2024: +20%","out":"not found","meas":"+9.1%"},{"q":"2Q24","scope":"All DRAM","first":"Mar 26, 2024: +3 to +8%","revs":"May 7, 2024: +13 to +18%","out":"+13 to +18% (Aug 15, 2024)","meas":"-"},{"q":"3Q24","scope":"Overall DRAM (conventional DRAM +5-10%)","first":"Jun 27, 2024: +8 to +13%","revs":"Aug 15, 2024: +8 to +13%","out":"not found","meas":"-"},{"q":"4Q24","scope":"Conventional DRAM (overall incl. HBM +8-13%)","first":"Oct 9, 2024: +0 to +5%","revs":"-","out":"not found","meas":"-"},{"q":"1Q25","scope":"Conventional DRAM (incl. HBM 0 to -5%)","first":"Dec 30, 2024: -13 to -8%","revs":"-","out":"not found","meas":"-8.0%"},{"q":"2Q25","scope":"Conventional DRAM (incl. HBM +3-8%)","first":"Mar 25, 2025: -5 to +0%","revs":"Apr 17, 2025: no range in the free text","out":"not found","meas":"+56.8%"},{"q":"3Q25","scope":"Conventional DRAM (consumer DDR4 +40-45%)","first":"Jul 7, 2025: +10 to +15%","revs":"Aug 11, 2025: +85 to +90%","out":"not found","meas":"+150.4%"},{"q":"4Q25","scope":"Conventional DRAM (incl. HBM +13-18% at first)","first":"Sep 24, 2025: +8 to +13%","revs":"Oct 29, 2025: +18 to +23%; Nov 26, 2025: +45 to +50%","out":"+45 to +50% (Feb 26, 2026)","meas":"+42.5%"},{"q":"1Q26","scope":"Conventional DRAM","first":"Jan 5, 2026: +55 to +60%","revs":"Feb 2, 2026: +90 to +95%","out":"+93 to +98% (Jun 1, 2026)","meas":"-"},{"q":"2Q26","scope":"Conventional DRAM","first":"Mar 31, 2026: +58 to +63%","revs":"-","out":"not found","meas":"-"},{"q":"3Q26","scope":"Conventional DRAM (PC DRAM 15-20% -> 18-23%)","first":"Jul 3, 2026: +13 to +18%","revs":"-","out":"not found","meas":"-"},{"q":"4Q26","scope":"Conventional DRAM","first":"Sep 30, 2026: +10 to +15%","revs":"-","out":"not found","meas":"-"}]};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function monthLabel(m) { const [y, mo] = m.split("-"); return MON[+mo - 1] + " " + y; }
+function nextMonth(m, n) { let [y, mo] = m.split("-").map(Number); mo += n; while (mo > 12) { mo -= 12; y++; } return y + "-" + String(mo).padStart(2, "0"); }
+function wrapTitle(t, room, fs) {
+  const n = Math.min(4, Math.max(1, Math.ceil(t.length * fs * 0.54 / room)));
+  if (n === 1) return { text: t, lines: 1 };
+  const cuts = [];
+  for (let i = 1; i < n; i++) {
+    const target = t.length * i / n; let best = -1;
+    for (let j = 0; j < t.length; j++) if (t[j] === " " && (best < 0 || Math.abs(j - target) < Math.abs(best - target))) best = j;
+    if (best >= 0 && !cuts.includes(best)) cuts.push(best);
+  }
+  cuts.sort((a, b) => a - b);
+  const parts = []; let from = 0;
+  for (const c of cuts) { parts.push(t.slice(from, c)); from = c + 1; }
+  parts.push(t.slice(from));
+  return { text: parts.join("<br>"), lines: parts.length };
+}
+function legendPlan(names, room, fs, k) {
+  const ws = names.map(n => 30 * k + n.length * fs * 0.56 + 14 * k), maxw = Math.max(0, ...ws);
+  if (ws.reduce((x, y) => x + y, 0) <= room) return { rows: 1, entry: null };
+  const cols = Math.max(1, Math.floor(room / maxw));
+  return { rows: Math.ceil(names.length / cols), entry: Math.ceil(maxw) };
+}
+// Step line for monthly prices: each month is a flat segment from its first day to the next month's first day (span months for a quarter figure); a gap is left where months are missing.
+function steps(rows, spanOf) {
+  const x = [], y = []; let prevEnd = null;
+  for (const r of rows) {
+    const start = r[0] + "-01", end = nextMonth(r[0], spanOf(r)) + "-01";
+    if (prevEnd !== null && prevEnd !== start) { x.push(null); y.push(null); }
+    x.push(start, end); y.push(r[1], r[1]); prevEnd = end;
+  }
+  return { x, y };
+}
+function figure(k, W, H, exporting) {
+  const ink = css("--ink"), muted = css("--muted"), surface = css("--surface"), grid = css("--grid");
+  const font = { family: exporting ? "Helvetica, Arial, sans-serif" : "IBM Plex Sans, system-ui, sans-serif", color: ink, size: 12 };
+  const fs = { title: Math.max(13, 15 * k), leg: Math.max(10, 11 * k), tick: Math.max(10, 11 * k), axis: Math.max(10.5, 12 * k) };
+  const cSpot = css("--spot"), cCon = css("--contract"), cProxy = css("--proxy"), cBand = css("--band"), cOut = css("--out"), cBrk = css("--brk");
+  const lastSpot = DATA.spot[DATA.spot.length - 1], lastChip = DATA.chip[DATA.chip.length - 1], lastMod = DATA.mod[DATA.mod.length - 1];
+  const narrow = W < 560, ex = exporting ? 1.7 : 1;
+  const traces = [];
+  const mid = b => { const [a, c] = [b.x0, b.x1].map(d => new Date(d + "T00:00:00Z").getTime()); return new Date((a + c) / 2).toISOString().slice(0, 10); };
+  // Quarterly forecast ranges (first published), hover on the fill.
+  let firstBand = true;
+  for (const b of DATA.bands) {
+    if (b.lo === null || b.lo === undefined) continue;
+    let lo = b.lo, hi = b.hi;
+    if (hi / lo < 1.03) { lo *= 0.985; hi *= 1.015; }
+    traces.push({ type: "scatter", mode: "lines", x: [b.x0, b.x1, b.x1, b.x0, b.x0], y: [lo, lo, hi, hi, lo], fill: "toself",
+      fillcolor: cBand, opacity: 0.38, line: { color: cBand, width: 0.8 * ex }, hoveron: "fills", hoverinfo: "text", text: b.text,
+      name: narrow ? "TrendForce forecast range" : "TrendForce forecast range (first published)", legendgroup: "fc", showlegend: firstBand,
+      hoverlabel: { bgcolor: surface, bordercolor: cBand, font: { color: ink, family: font.family } } });
+    firstBand = false;
+    // A larger invisible target in the middle of the band, so a thin band is easy to hover.
+    traces.push({ type: "scatter", mode: "markers", x: [mid(b)], y: [Math.sqrt(lo * hi)], marker: { color: cBand, opacity: 0.001, size: 18 }, showlegend: false, legendgroup: "fc",
+      hovertemplate: b.text + "<extra></extra>", hoverlabel: { bgcolor: surface, bordercolor: cBand, font: { color: ink, family: font.family } } });
+  }
+  // Spot (monthly average) as a line.
+  traces.push({ type: "scatter", mode: "lines", x: DATA.spot.map(s => s[0] + "-15"), y: DATA.spot.map(s => s[1]), line: { color: cSpot, width: 1.8 * ex },
+    name: narrow ? `Spot, monthly average (${lastSpot[1].toFixed(2)})` : `Spot, monthly average (${monthLabel(lastSpot[0])} to date: ${lastSpot[1].toFixed(2)})`,
+    customdata: DATA.spot.map(s => [monthLabel(s[0]), s[2], s[3]]),
+    hovertemplate: "<b>Spot, %{customdata[0]}</b><br>%{y:.2f} dollars per chip<br>Average of %{customdata[1]} daily quotes (grade %{customdata[2]})<extra></extra>" });
+  // PC module contract price rescaled (2016 to 2019).
+  const mod = steps(DATA.mod, r => r[4]);
+  traces.push({ type: "scatter", mode: "lines", x: mod.x, y: mod.y, line: { color: cProxy, width: 1.6 * ex, dash: "dot" }, hoverinfo: "skip",
+    name: narrow ? "Contract, PC module, rescaled" : `Contract, PC module price rescaled (${monthLabel(lastMod[0])}: ${lastMod[1].toFixed(2)})`, legendgroup: "mod" });
+  traces.push({ type: "scatter", mode: "markers", x: DATA.mod.map(r => r[0] + "-15"), y: DATA.mod.map(r => r[1]), marker: { color: cProxy, size: 5 * ex }, showlegend: false, legendgroup: "mod",
+    customdata: DATA.mod.map(r => [monthLabel(r[0]), r[2], r[3]]),
+    hovertemplate: "<b>Contract, %{customdata[0]}</b><br>TrendForce: %{customdata[1]} at %{customdata[2]} dollars<br>Rescaled to a chip: %{y:.2f}<extra></extra>" });
+  // DDR4 8Gb chip contract price: steps, with markers for hover.
+  const chip = steps(DATA.chip, () => 1);
+  traces.push({ type: "scatter", mode: "lines", x: chip.x, y: chip.y, line: { color: cCon, width: 2.4 * ex }, hoverinfo: "skip",
+    name: narrow ? `Contract, monthly fixed (${lastChip[1].toFixed(2)})` : `Contract, monthly fixed price (${monthLabel(lastChip[0])}: ${lastChip[1].toFixed(2)})`, legendgroup: "chip" });
+  traces.push({ type: "scatter", mode: "markers", x: DATA.chip.map(r => r[0] + "-15"), y: DATA.chip.map(r => r[1]), marker: { color: cCon, size: 4.5 * ex }, showlegend: false, legendgroup: "chip",
+    customdata: DATA.chip.map(r => [monthLabel(r[0]), r[2]]),
+    hovertemplate: "<b>Contract, %{customdata[0]}</b><br>%{y:.2f} dollars per chip<br>Source: %{customdata[1]}<extra></extra>" });
+  // Reported outcomes.
+  const os = DATA.bands.filter(b => b.olo !== null && b.olo !== undefined);
+  traces.push({ type: "scatter", mode: "markers", x: os.map(mid), y: os.map(b => Math.sqrt(b.olo * b.ohi)),
+    marker: { symbol: "diamond", size: 9 * ex, color: cOut, line: { color: surface, width: 1 } },
+    error_y: { type: "data", symmetric: false, array: os.map(b => b.ohi - Math.sqrt(b.olo * b.ohi)), arrayminus: os.map(b => Math.sqrt(b.olo * b.ohi) - b.olo), color: cOut, thickness: 1.4 * ex, width: 3 * ex },
+    name: narrow ? "Outcome TrendForce reported" : "Outcome reported later by TrendForce", text: os.map(b => b.text),
+    hovertemplate: "%{text}<extra></extra>", hoverlabel: { bgcolor: surface, bordercolor: cOut, font: { color: ink, family: font.family } } });
+  // Spot benchmark changes (level breaks).
+  traces.push({ type: "scatter", mode: "lines", x: ["2020-12-08", "2020-12-08", null, "2024-12-02", "2024-12-02"], y: [1, 60, null, 1, 60], line: { color: cBrk, width: 1 * ex, dash: "dot" },
+    name: narrow ? "Spot grade changed" : "Spot grade changed (level break)", hoverinfo: "text", text: ["Dec 8, 2020: quoted grade 2400 to 2666, quote +18.4% in one day", "", "", "Dec 2, 2024: grade 2666 to 3200, quote -17.0% in one trading day", ""] });
+  const title = `DDR4 8Gb memory chip: spot against contract price, US dollars per chip, log scale, 2016 to October 2026 (snapshot October 24th, 2026)`;
+  const wt = wrapTitle(title, W - 16 * k, fs.title);
+  const names = traces.filter(t => t.showlegend !== false && t.name).map(t => t.name);
+  const L = Math.round((narrow ? 40 : 50) * k), R = Math.round(12 * k);
+  const titleH = wt.lines * fs.title * 1.25 + 8 * k;
+  const bottomAxis = fs.tick * 1.5 + 8 * k;
+  const layout = { paper_bgcolor: surface, plot_bgcolor: surface, font: Object.assign({}, font, { size: fs.tick }), hovermode: "closest", autosize: true, showlegend: true,
+    title: { text: wt.text, x: 8 * k / W, xanchor: "left", xref: "container", y: 1 - (wt.lines * fs.title * 1.25 / 2 + 6 * k) / H, yanchor: "middle", yref: "container", font: { size: fs.title, color: ink, family: font.family } },
+    margin: { l: L, r: R, t: Math.round(titleH + 10 * k), b: Math.round(bottomAxis), pad: 0 },
+    legend: { orientation: "v", x: 0.01, xanchor: "left", xref: "paper", y: 0.985, yref: "paper", yanchor: "top", font: { size: fs.leg, color: ink }, tracegroupgap: 0, itemwidth: 30, bgcolor: surface, borderwidth: 0 },
+    xaxis: { type: "date", range: ["2016-01-01", "2027-01-01"], tick0: "2016-01-01", dtick: narrow ? "M24" : "M12", tickformat: "%Y", gridcolor: grid, tickfont: { color: muted, size: fs.tick }, automargin: false },
+    yaxis: { type: "log", range: [Math.log10(1.05), Math.log10(80)], tickvals: [1, 2, 3, 5, 10, 20, 30, 50], ticktext: ["1", "2", "3", "5", "10", "20", "30", "50"], gridcolor: grid, zeroline: false,
+      tickfont: { color: muted, size: fs.tick }, title: { text: "US dollars per chip", font: { color: muted, size: fs.axis }, standoff: 2 * k } },
+    hoverlabel: { bgcolor: surface, bordercolor: muted, font: { color: ink, family: font.family } } };
+  return { data: traces, layout };
+}
+function chartWidth() { return document.getElementById("chart").clientWidth || 812; }
+function chartHeight() { return document.getElementById("chart").clientHeight || 387; }
+function scaleFor(w) { return Math.min(1.25, Math.max(0.8, w / 812)); }
+let lastBW = 0, lastBH = 0, lastLegKey = "";
+function draw() {
+  const w = chartWidth(), h = chartHeight(), f = figure(scaleFor(w), w, h, false);
+  lastBW = w; lastBH = h;
+  const legKey = f.layout.margin.b + "/" + f.data.length;
+  if (legKey !== lastLegKey) { try { Plotly.purge("chart"); } catch (e) {} }
+  lastLegKey = legKey;
+  Plotly.react("chart", f.data, f.layout, { responsive: true, displayModeBar: false });
+  Plotly.Plots.resize("chart");
+}
+// Copy the current chart as a PNG (1800 wide, same shape as the box on screen); fall back to an overlay picture.
+const EXP_W = 1800;
+function showOverlay(url) { document.getElementById("ovimg").src = url; document.getElementById("ov").classList.add("show"); document.getElementById("ovclose").focus(); }
+let copyTimer = 0;
+function copyNote(t) { const m = document.getElementById("copymsg"); m.textContent = t; clearTimeout(copyTimer); copyTimer = setTimeout(() => { m.textContent = ""; }, 1800); }
+// The picture is decoded from its base64 text (atob), never fetched: a sandboxed frame may forbid fetch of data: addresses.
+function dataUrlToBlob(u) {
+  const bin = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type: "image/png" });
+}
+async function copyPng() {
+  const EXP_H = Math.round(EXP_W * chartHeight() / chartWidth());
+  const f = figure(EXP_W / 812, EXP_W, EXP_H, true);
+  const urlP = Plotly.toImage({ data: f.data, layout: f.layout }, { format: "png", width: EXP_W, height: EXP_H, scale: 1 });
+  const blobP = urlP.then(dataUrlToBlob);
+  urlP.catch(() => {}); blobP.catch(() => {});
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") throw new Error("no clipboard");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blobP })]);
+    copyNote("Copied");
+  } catch (e) {
+    try { showOverlay(await urlP); } catch (e2) { copyNote("Could not make the picture: " + ((e2 && e2.message) || e2)); }
+  }
+}
+document.getElementById("copy").addEventListener("click", copyPng);
+document.getElementById("ovclose").addEventListener("click", () => document.getElementById("ov").classList.remove("show"));
+document.getElementById("ov").addEventListener("click", e => { if (e.target.id === "ov") e.currentTarget.classList.remove("show"); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.getElementById("ov").classList.remove("show"); });
+// Forecast table.
+(function () {
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const head = "<tr><th>Quarter</th><th>Scope</th><th>First forecast</th><th>Revisions</th><th>Reported outcome</th><th>Chip contract</th></tr>";
+  const rows = DATA.table.map(r => `<tr><td class="q">${esc(r.q)}</td><td>${esc(r.scope)}</td><td>${esc(r.first)}</td><td>${esc(r.revs)}</td><td>${esc(r.out)}</td><td>${esc(r.meas)}</td></tr>`);
+  document.getElementById("fc").innerHTML = head + rows.join("");
+})();
+draw();
+if (window.ResizeObserver) new ResizeObserver(() => {
+  requestAnimationFrame(() => { if (Math.abs(chartWidth() - lastBW) > 1 || Math.abs(chartHeight() - lastBH) > 1) draw(); });
+}).observe(document.getElementById("chartbox"));
+else window.addEventListener("resize", () => { if (Math.abs(chartWidth() - lastBW) > 2) draw(); });
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw); } catch (e) {}
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
