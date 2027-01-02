@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Stacking: Flash versus RAM</title>
+<meta name="claude:search" content="A short explainer on two things both called stacking in memory chips: flash storage built upwards in layers, and DRAM chips piled into high-bandwidth memory (HBM). A labelled drawing of each, and links that open YouTube searches for animations.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#f2f2f0);--soft:light-dark(#555,#b4b8be);--flash:light-dark(#0a5cff,#5b93ff);--ram:light-dark(#d4361a,#ff7a5c);--line:light-dark(#d9d9d6,#333a44)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Figtree,system-ui,sans-serif}
+main{max-width:940px;margin:0 auto;padding:32px 18px 56px}
+h1{font-size:clamp(32px,7vw,50px);line-height:1.05;font-weight:800;margin:0 0 12px}
+h2{font-size:26px;line-height:1.15;font-weight:800;margin:0 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:36px;margin:28px 0 44px}
+svg{width:100%;height:auto;display:block;margin-bottom:16px}
+svg text{fill:var(--ink);font:600 14px Figtree,system-ui,sans-serif}
+.flash{fill:var(--flash)}.ram{fill:var(--ram)}.gap{fill:var(--bg)}.base{fill:var(--line)}.wire{fill:var(--ink)}
+.flash-h{color:var(--flash)}.ram-h{color:var(--ram)}
+h3{font-size:18px;margin:22px 0 4px}
+ul{list-style:none;margin:0;padding:0}
+li{border-top:1px solid var(--line)}
+li a{display:block;padding:12px 0 2px;min-height:44px;color:var(--ink);font-weight:600;text-decoration-color:var(--soft);text-underline-offset:4px}
+li span{display:block;color:var(--soft);font-size:15px;padding-bottom:10px}
+li a:focus-visible{outline:3px solid var(--flash)}
+.note{color:var(--soft);font-size:15px;margin-top:20px}
+</style></head><body><main>
+<h1>Stacking: Flash versus RAM</h1>
+<p>Both are called "stacking", but they're different things.</p>
+
+<div class="two">
+<section>
+<svg viewBox="0 0 320 230" role="img" aria-label="Flash: many thin layers in one block, with holes drilled through all of them"><g id="tower"></g><rect class="base" x="30" y="186" width="260" height="14"/><text x="160" y="220" text-anchor="middle">one wafer, layers made together</text></svg>
+<h2 class="flash-h">Flash: one apartment tower</h2>
+<p>Hundreds of layers are made together on one wafer, then holes are drilled through all of them at once.</p>
+<p><b>The gain:</b> more storage per wafer.</p>
+</section>
+<section>
+<svg viewBox="0 0 320 230" role="img" aria-label="HBM: separate finished chips piled up and wired together through tiny vertical holes"><g id="houses"></g><rect class="base" x="30" y="186" width="260" height="14"/><text x="160" y="220" text-anchor="middle">finished chips, piled up and wired</text></svg>
+<h2 class="ram-h">HBM: stacked finished houses</h2>
+<p>Complete DRAM chips are made separately, then piled up and wired together through tiny vertical holes, called through-silicon vias.</p>
+<p><b>The gain:</b> much more speed, but no extra memory per wafer.</p>
+</section>
+</div>
+
+<h2>Animations to watch</h2>
+<p>Each link opens a YouTube search.</p>
+<h3 class="flash-h">Flash (storage)</h3>
+<ul>
+<li><a href="https://www.youtube.com/results?search_query=3D+NAND+animation">3D NAND animation</a></li>
+<li><a href="https://www.youtube.com/results?search_query=Branch+Education+SSD">Branch Education SSD</a></li>
+</ul>
+<h3 class="ram-h">DRAM and HBM</h3>
+<ul>
+<li><a href="https://www.youtube.com/results?search_query=Branch+Education+DRAM">Branch Education DRAM</a><span>How ordinary DRAM works, worth watching before HBM</span></li>
+<li><a href="https://www.youtube.com/results?search_query=HBM+through+silicon+via+animation">HBM through-silicon via animation</a></li>
+<li><a href="https://www.youtube.com/results?search_query=SK+hynix+HBM+explained">SK hynix HBM explained</a></li>
+</ul>
+<h3>The differences</h3>
+<ul>
+<li><a href="https://www.youtube.com/results?search_query=3D+NAND+vs+HBM+stacking">3D NAND vs HBM stacking</a></li>
+<li><a href="https://www.youtube.com/results?search_query=3D+DRAM+explained">3D DRAM explained</a><span>The attempt to build DRAM upwards the way flash does</span></li>
+</ul>
+<p class="note">Start with Branch Education, a channel known for detailed 3D animations. The searches were suggested from memory; which videos come up was not checked. Written January 1st, 2027. The drawings are simplified and not to scale.</p>
+</main>
+<script>{
+const r=(c,x,y,w,h)=>`<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
+let t='';for(let i=0;i<24;i++)t+=r('flash',60,18+i*7,200,5);
+for(let i=0;i<7;i++)t+=r('gap',78+i*26,12,8,172);
+document.getElementById('tower').innerHTML=t;
+let h='';for(let i=0;i<4;i++)h+=r('ram',60,18+i*43,200,30);
+for(let k=0;k<7;k++)h+=r('wire',80+k*26,18,4,168);
+document.getElementById('houses').innerHTML=h;
+}</script></body></html>

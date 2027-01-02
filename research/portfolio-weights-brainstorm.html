@@ -1,0 +1,317 @@
+<title>Weighing the seven layers</title>
+<meta name="claude:search" content="A first brainstorm of what would put more or less money into each layer of the artificial intelligence supply chain, each sub-layer within a layer, and each company within a sub-layer. A stacked diagram of the seven layers and their sub-layers, followed by short sections on hedging, the three weighing levels and weighting methods. A planning note, like a research memo or an investment checklist.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work, a document to read
+   IDEA a research memo: the finding first, then the tree of layers and sub-layers as the one graphic
+   PICTURE the seven layers as a stack of bands, each holding its sub-layers as tiles, the band edge thickening downward with the swing of the cycle
+   COLOUR white ground, ink #0b0b10, signal green #00a862 leading, mist #eafaf2; night #07130d
+   TYPE Space Grotesk 500 + Inter
+   LAYOUT title, finding and the weight equation across the top, the stack full width beneath; on a phone stacked in the same order */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07130d);--ink:light-dark(#0b0b10,#e6efe9);--muted:light-dark(#4f5a55,#9db3a7);--rule:light-dark(#dfe6e2,#1d3328);--green:light-dark(#00a862,#2fd08a);--mist:light-dark(#eafaf2,#0e2419);--band:light-dark(#f5f8f6,#0b1c13);--tile:light-dark(#ffffff,#10261a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1160px;margin:0 auto}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,46px)}
+h2{font-size:clamp(22px,3vw,28px);margin-bottom:14px}
+.top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:end}
+.lead{font-size:18px;max-width:64ch;margin:14px 0 0}
+.note{color:var(--muted);font-size:14px;margin-top:10px;max-width:72ch}
+.eq{font-family:"Space Grotesk",Inter,sans-serif;font-size:24px;padding:16px 18px;border:1px solid var(--rule);white-space:nowrap;overflow-x:auto}
+.eqk{font-size:14px;color:var(--muted);margin-top:8px}
+.stack{display:grid;gap:6px;margin-top:28px}
+.layer{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr);gap:16px;padding:12px 14px;border-left:var(--w) solid var(--green);background:var(--band)}
+.layer b{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;font-size:17px;display:block}
+.layer>div>span{color:var(--muted);font-size:14px}
+.subs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px}
+.sub{background:var(--tile);border:1px solid var(--rule);padding:8px 10px;font-size:14px;line-height:1.4}
+.sub strong{display:block;font-weight:600;font-size:14.5px}
+.sub span{color:var(--muted)}
+.axis{display:flex;justify-content:space-between;gap:16px;color:var(--muted);font-size:13px;margin-top:8px}
+.green{background:var(--mist)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px}
+.cols ul{padding-left:18px;margin:0}
+.cols li{margin-bottom:8px}
+dl{margin:0}
+dt{font-weight:600;margin-top:10px}
+dd{margin:2px 0 0}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr);gap:16px}.layer{grid-template-columns:minmax(0,1fr);gap:8px}.eq{font-size:20px}}
+</style>
+
+<section class="band">
+<div class="wrap">
+<div class="top">
+<div>
+<h1>Weighing the seven layers</h1>
+<p class="lead">Three levels, each with its own weighing rule: the layer, the sub-layer within it, and the company within the sub-layer. Spreading across them hedges where the value of the build-out lands, not whether the build-out continues.</p>
+</div>
+<div>
+<div class="eq">w<sub>c</sub> = W<sub>l</sub> · V<sub>s|l</sub> · U<sub>c|s</sub></div>
+<p class="eqk">Company c's share of the theme's money = its layer's share × its sub-layer's share of the layer × its own share of the sub-layer. At each level the shares add up to one.</p>
+</div>
+</div>
+<p class="note">A first brainstorm, December 14th, 2026; the three levels are Tomer's structure, the name "sub-layer" the architect's. Considerations only: no numbers, no picks and no ranking; the weights are his. Sub-layers and companies come from the one company list (research/data/datacenter-buildup-companies.csv, December 15th, 2026), a first cut; "also" names companies whose other businesses touch a sub-layer. Statements from memory are marked so.</p>
+<p class="note">In brackets, what a company sells (December 16th, 2026). C is the installed data center capacity: [C] marks a company selling to the capacity already running, [C′] one selling the capacity added each year, [C″] one selling the growth of those additions. A slowdown reaches C″ first and hardest. A percentage after a name is the company's share of sales from the build-out in its latest results, as it reports it: ≤ an upper bound (its line mixes other business), ~ an estimate (press or a call summary), none where not found (research/data/datacenter-sales-share-2026-12-16.csv).</p>
+
+<div class="stack" id="stack"></div>
+<div class="axis"><span>Nearer the paying customer: steadier</span><span>Further upstream: swings harder with the cycle</span></div>
+</div>
+</section>
+
+<section class="band green">
+<div class="wrap cols">
+<div>
+<h2>Level one: the layer</h2>
+<dl>
+<dt>Chokepoint</dt><dd>One or two suppliers with no substitute keep their margins. Gross margin is the visible sign.</dd>
+<dt>What the price already assumes</dt><dd>A layer can capture the value and still be a bad buy. Stock Picking's IRR and PEG tools read this.</dd>
+<dt>Swing and fixed obligations</dt><dd>Upstream orders are cut first; debt and long leases turn a slowdown into a crisis.</dd>
+<dt>Whether it can be bought</dt><dd>The laboratories are mostly not listed; they are reached diluted, through Microsoft, Google and Amazon.</dd>
+<dt>Country, politics, how long it lasts</dt><dd>Taiwan, Korea, export rules, CHIPS Act conditions. Chips about 5 years, buildings 15 to 20, power plants 30.</dd>
+</dl>
+</div>
+<div>
+<h2>Level two: the sub-layer</h2>
+<dl>
+<dt>The chokepoint within the layer</dt><dd>Accelerators against server assemblers; lithography against tools with several makers.</dd>
+<dt>How much of its sales come from the build-out</dt><dd>A transformer maker sells to every grid, an optical-transceiver maker mostly to data centers: a purer bet that falls harder.</dd>
+<dt>Renting against selling</dt><dd>Renters earn over years under contracts; sellers earn when the order ships, so their sales swing more.</dd>
+<dt>Substitution</dt><dd>Own chips (TPU, Trainium, MTIA) move money from accelerators to custom chips, inside the same layer.</dd>
+<dt>The bottleneck of the moment</dt><dd>It earns more while it lasts and less once supply catches up.</dd>
+</dl>
+</div>
+<div>
+<h2>Level three: the company</h2>
+<p>The criteria in each tile above. Companies are compared within one sub-layer, not across: a GPU cloud's debt is paid from five-year contracts, a hyperscaler's from many businesses, a utility's from regulated rates.</p>
+<p class="note">A company in several sub-layers (Siemens Energy: turbines and grid equipment, from memory; Microsoft: hyperscaler, laboratory stake, own chips) goes either to its main business or is split by its share of sales, his choice.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap cols">
+<div>
+<h2>What the spread does not hedge</h2>
+<p>If the spending slows, every layer falls together, the upstream ones hardest. The hedge against a slowdown sits outside the theme: QQQ, cash, and the other bets (space, drones, humanoid robots). The true exposure to one company includes what QQQ already holds:</p>
+<div class="eq">E<sub>c</sub> = w<sub>QQQ</sub> · q<sub>c</sub> + w<sub>theme</sub> · w<sub>c</sub></div>
+<p class="note">E<sub>c</sub>: total share of the portfolio in company c. w<sub>QQQ</sub>: share held in QQQ. q<sub>c</sub>: c's weight inside QQQ. w<sub>theme</sub>: share of the portfolio in this theme. Nvidia, Broadcom, Microsoft, Google, Amazon and ASML sit inside QQQ (from memory, not checked).</p>
+<p><strong>Risk moved between layers is not risk removed</strong> (Tomer, December 16th, 2026, after Don Wilson's case for GPU-hour futures): "The neo cloud companies could have reduced risk or reduced volatility thanks to the futures, and that risk and volatility will move to some other company, which I may also be interested in investing in." A neocloud that sells its GPU-hours forward hands the bet on GPU rents to whoever buys the futures: a speculator, or a laboratory locking in its compute cost. When the buyer is a laboratory, the two risks cancel rather than move: the laboratory would suffer from rising rents and the neocloud from falling ones, and one fixed price removes both; when it is a speculator, the risk sits in a fund he cannot buy.</p>
+</div>
+<div>
+<h2>Ways to set weights at any level</h2>
+<ul>
+<li><b>Equal weights:</b> an honest admission of not telling the parts apart.</li>
+<li><b>Market-value weights:</b> what an index fund does.</li>
+<li><b>Conviction weights:</b> his own judgment of each part.</li>
+<li><b>Hard caps:</b> no single part above some share of the whole.</li>
+</ul>
+<p class="note">The levels may differ: equal across layers, judgment across sub-layers, a cap scaled down by debt within a sub-layer. This week no simple formula on reported figures won across eras (Stock Picking's era warnings), so weights come from judgment about the business and its price, not a fitted score.</p>
+</div>
+<div>
+<h2>Can this set the weights within layer 2?</h2>
+<p>Partly: it names what to measure, not yet the weights. The criteria judge the risk, not the price; debt, earnings and new shares come from the filings, contract terms are read by hand; and numbers need a rule he chooses, for example a cap per company scaled down by debt against contracted revenue.</p>
+</div>
+</div>
+<div class="wrap"><p class="note">The borrowed money and leverage in general sit with the Debt project; nothing here reopens them. Text version: research/portfolio-weights-brainstorm-2026-12-14.md.</p></div>
+</section>
+
+<script>
+{
+/* company-tree: begin (written by research/data/company_tree.py; edit the CSV, not this list) */
+const L=[
+ [
+  "Layer 0",
+  "The end customers who pay",
+  3,
+  [
+   [
+    "End customers",
+    "Jane Street (private), Cursor (private), Meta Platforms. Not bought directly as a layer; their spending is what every other layer depends on."
+   ]
+  ]
+ ],
+ [
+  "Layer 1",
+  "The laboratories",
+  4,
+  [
+   [
+    "Laboratories",
+    "[C] OpenAI (private), Anthropic (private). Also: Meta Platforms, Alphabet, SpaceX, xAI, Baidu. Mostly not listed: reached through Microsoft, Google and Amazon."
+   ]
+  ]
+ ],
+ [
+  "Layer 2",
+  "Clouds and data center operators",
+  6,
+  [
+   [
+    "Hyperscalers",
+    "[C] Microsoft ≤36%, Amazon ≤23%, Alphabet ≤24%, Oracle ≤38%, Alibaba ≤22%, Tencent ≤31%, Baidu 27%. Weigh: how much of the business is cloud; own chips; laboratory stakes."
+   ],
+   [
+    "GPU clouds",
+    "[C] CoreWeave 100%, Nebius Group 99%, Fluidstack (private), SpaceX, xAI (private), IREN 88%. Also: WhiteFiber. Weigh: debt against earnings; contract quality (credit, length, exit clauses, prepayment); power secured; dilution."
+   ],
+   [
+    "Inference providers",
+    "[C] Fireworks AI (private), Together AI (private), Baseten (private), DeepInfra (private). Also: Nebius Group, Cerebras Systems. Weigh: sellers of tokens from open-weight models they did not train; price per token against the GPU rent they pay; customers kept when a cheaper host appears; all private."
+   ],
+   [
+    "Building lessors and hosts",
+    "[C] Core Scientific 92%, Applied Digital 77%, Cipher Mining 22%, TeraWulf 83%, Hut 8, Riot Platforms 10%, Bitdeer, Equinix, Digital Realty, Galaxy Digital 1%, CleanSpark 0%, MARA Holdings, WhiteFiber 99%. Weigh: debt; lease length and tenant credit; power secured."
+   ]
+  ]
+ ],
+ [
+  "Layer 3",
+  "Power and the physical plant",
+  7,
+  [
+   [
+    "Gas turbines",
+    "[C′] GE Vernova, Siemens Energy, Mitsubishi Heavy Industries (Mitsubishi Power). Weigh: backlog and how long it runs."
+   ],
+   [
+    "Power generators (nuclear and gas)",
+    "[C] Constellation Energy, Talen Energy, Vistra, NRG Energy. Weigh: contracted against market-price sales; debt."
+   ],
+   [
+    "Utilities and the grid",
+    "[C] Entergy, Dominion Energy, Oncor, ERCOT, American Electric Power, Exelon, Xcel Energy, AES Corporation (small exposure), Evergy (small exposure), PG&E (small exposure), Public Service Enterprise Group (small exposure), Pinnacle West Capital (small exposure), Portland General Electric (small exposure), TXNM Energy (small exposure). Weigh: regulated profit, capped but safe; debt; (small exposure) marks a utility whose data-centre sales are a small part of its business."
+   ],
+   [
+    "Cooling and power distribution",
+    "[C′] Vertiv, Schneider Electric, nVent Electric, Modine Manufacturing 44%, Johnson Controls, Legrand 32%, Delta Electronics ≤50%. Also: Eaton, ABB, Flex. Weigh: share of sales from data centers; backlog."
+   ],
+   [
+    "Transformers and switchgear",
+    "[C′] Siemens (SIE in the map), Hitachi (Hitachi Energy), Eaton, ABB, HD Hyundai Electric, LS Electric, Hyosung Heavy Industries, Hubbell. Also: GE Vernova, Schneider Electric. Weigh: backlog; share of sales from data centers."
+   ],
+   [
+    "Builders and electrical contractors",
+    "[C′] Quanta Services, MasTec, Sterling Infrastructure ≤83%, Argan. Weigh: backlog; margins on fixed-price work; how much is data centers."
+   ],
+   [
+    "On-site power and backup",
+    "[C′] Bloom Energy, Caterpillar ≤16%, Cummins ≤13%. Weigh: how much of the business is data centers; whether on-site power lasts once the grid catches up."
+   ],
+   [
+    "Nuclear fuel and new reactors",
+    "Cameco [C], Oklo [C′], NuScale Power [C′], BWX Technologies [C], Uranium Energy (small exposure) [C], Energy Fuels (small exposure) [C], Ur-Energy (small exposure) [C], enCore Energy (small exposure) [C], NexGen Energy (small exposure) [C], Centrus Energy (small exposure) [C]. Weigh: most reactors here are not yet built: timelines, licences and cash to get there; (small exposure) marks a uranium company whose demand from data centres is small and indirect."
+   ]
+  ]
+ ],
+ [
+  "Layer 4",
+  "Chip designers and system builders",
+  9,
+  [
+   [
+    "Accelerators",
+    "[C′] Nvidia 93%, AMD ≤64%, Cerebras Systems, Qualcomm, Cambricon, Hygon. Weigh: market share; gross margin; customers' own chips."
+   ],
+   [
+    "Custom chips and design services",
+    "[C′] Broadcom 63%, Marvell Technology 84%, Alchip Technologies ≤87%, MediaTek, Global Unichip (GUC) ≤83%, Socionext. Also: Meta Platforms, OpenAI, Microsoft, Amazon, Alphabet, Arm Holdings, Alibaba, Baidu. Weigh: how many customers; share of each."
+   ],
+   [
+    "Networking and connectivity",
+    "[C′] Arista Networks, Astera Labs, Ciena ≤49%, Credo Technology, Cisco 6%, Nokia 12%, Accton Technology. Also: Nvidia, Broadcom, Marvell Technology, Hewlett Packard Enterprise. Weigh: market share; gross margin."
+   ],
+   [
+    "Optical transceivers",
+    "[C′] Coherent ≤82%, Lumentum, Zhongji Innolight, Eoptolink Technology, Fabrinet 53%, Applied Optoelectronics 58%, MACOM 38%. Weigh: gross margin; geography."
+   ],
+   [
+    "Server and rack builders",
+    "[C′] Hon Hai Precision (Foxconn) ≤54%, Quanta Computer, Wiwynn, Super Micro Computer 71%, Dell Technologies ≤76%, Hewlett Packard Enterprise ≤77%, Celestica ≤56%, Jabil ≤50%, Flex ≤30%, Sanmina ≤64%, Wistron. Weigh: thin margins; how many customers."
+   ],
+   [
+    "Server processors",
+    "[C′] Intel 44%, Arm Holdings. Also: Hygon. Weigh: share of sales from data centers; the clouds' own processors."
+   ],
+   [
+    "Cables, fiber and connectors",
+    "[C′] Amphenol, Corning, Fujikura, Furukawa Electric, Sumitomo Electric, Prysmian. Weigh: share of sales from data centers; capacity added by rivals."
+   ],
+   [
+    "Server power components",
+    "[C′] Monolithic Power Systems ≤42%, Infineon, Advanced Energy 37%. Also: Delta Electronics. Weigh: share of sales from AI servers; content per rack as power rises."
+   ]
+  ]
+ ],
+ [
+  "Layer 5",
+  "Chip manufacturing",
+  11,
+  [
+   [
+    "Leading-edge logic",
+    "[C′] TSMC ≤68%, SMIC. Also: Intel, Samsung Electronics. Weigh: the monopoly against geography."
+   ],
+   [
+    "Memory",
+    "[C′] SK Hynix, Samsung Electronics, Micron Technology ≤63%. Weigh: the memory cycle; spending discipline in the boom."
+   ],
+   [
+    "Substrates",
+    "[C′] Ibiden, Unimicron 68%, Kinsus Interconnect, AT&S. Weigh: gross margin; how many customers."
+   ],
+   [
+    "Packaging and test",
+    "[C′] Amkor Technology ≤26%, ASE Technology. Also: TSMC. Weigh: gross margin; geography."
+   ],
+   [
+    "Storage",
+    "[C′] Sandisk 44%, Seagate Technology 81%, Western Digital ≤88%, Everpure (formerly Pure Storage), NetApp. Also: SK Hynix, Samsung Electronics, Micron Technology. Weigh: the memory cycle; share of sales from data centers."
+   ],
+   [
+    "Printed circuit boards",
+    "[C′] Gold Circuit Electronics, TTM Technologies ≤41%. Weigh: gross margin; how many customers."
+   ]
+  ]
+ ],
+ [
+  "Layer 6",
+  "Machines and materials",
+  13,
+  [
+   [
+    "Lithography",
+    "[C″] ASML, Carl Zeiss SMT (private). Weigh: monopoly; backlog; sales to China."
+   ],
+   [
+    "Other fabrication tools",
+    "[C″] Applied Materials, Lam Research, Tokyo Electron, KLA. Weigh: backlog; sales to China."
+   ],
+   [
+    "Silicon wafers",
+    "[C′] Shin-Etsu Chemical, SUMCO. Weigh: the cycle; gross margin."
+   ],
+   [
+    "Materials",
+    "[C′] Ajinomoto, Entegris. Weigh: how much of the company this is at all."
+   ],
+   [
+    "Chip design software",
+    "[C] Cadence Design Systems, Synopsys. Weigh: share of sales from AI chip designs; how many chips are designed."
+   ],
+   [
+    "Test, inspection and bonding equipment",
+    "[C″] Advantest, Teradyne, Disco, Hanmi Semiconductor, BE Semiconductor, Camtek, Nova, Onto Innovation. Weigh: share of orders from AI chips and HBM; the cycle."
+   ]
+  ]
+ ]
+];
+/* company-tree: end */
+const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById("stack").innerHTML=L.map(([n,t,w,subs])=>`<div class="layer" style="--w:${w}px"><div><b>${esc(n)}</b><span>${esc(t)}</span></div><div class="subs">${subs.map(([h,x])=>`<div class="sub"><strong>${esc(h)}</strong><span>${esc(x)}</span></div>`).join("")}</div></div>`).join("");
+}
+</script>

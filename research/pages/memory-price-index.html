@@ -1,0 +1,559 @@
+<style id="figure-style">/* figure-style v2: tools/figure_style.py, one look for every figure's tooltips */
+:root { --fs-tip-bg: #ffffff; --fs-tip-ink: #1d2228; --fs-tip-line: #5d6670; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; } }
+:root[data-theme="dark"] { --fs-tip-bg: #1c2025; --fs-tip-ink: #e8eaec; --fs-tip-line: #9aa3ad; }
+.js-plotly-plot .hoverlayer .hovertext > path,
+.js-plotly-plot .hoverlayer .axistext > path { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .hovertext text,
+.js-plotly-plot .hoverlayer .axistext text { fill: var(--fs-tip-ink) !important; }
+.js-plotly-plot .hoverlayer .legend rect.bg { fill: var(--fs-tip-bg) !important; stroke: var(--fs-tip-line) !important; }
+.js-plotly-plot .hoverlayer .legend text { fill: var(--fs-tip-ink) !important; }
+</style>
+<script id="figure-tips">/* figure-tips v1: tools/figure_style.py, a tooltip shows only what differs among the points drawn (framework-design section 84) */
+(function () {
+  if (window.__figTips) return; window.__figTips = true;
+  var ORIG = typeof WeakMap === "function" ? new WeakMap() : null, MINE = ORIG ? new WeakMap() : null, busy = false;
+  var TOK = /%\{([^\s%{}:]*)(:[^}]*)?\}/g;
+  function get(v, i) { return Array.isArray(v) ? v[i] : v; }
+  function npts(t) { var n = 0; ["x", "y", "customdata", "text", "hovertext", "lat", "z"].forEach(function (k) { if (Array.isArray(t[k]) && t[k].length > n) n = t[k].length; });
+    if (Array.isArray(t.hovertemplate) && t.hovertemplate.length > n) n = t.hovertemplate.length; return n; }
+  function drawn(t) { return t && /^(scatter|scattergl|bar)?$/.test(t.type || "") && t.visible !== false && t.visible !== "legendonly" && !/^(skip|none)$/.test(t.hoverinfo || ""); }
+  function resolve(t, i, s) {   /* fill the per-point parts we can read here; a formatted or coordinate field stays a token (it varies) */
+    return String(s).replace(TOK, function (m, path, fmt) {
+      if (fmt) return m;
+      var mm = /^(customdata|text|hovertext|meta)(?:\[(\d+)\])?$/.exec(path); if (!mm) return m;
+      var v = mm[1] === "meta" ? t.meta : get(t[mm[1]], i); if (mm[2] !== undefined) v = v == null ? v : v[+mm[2]];
+      if (v == null || typeof v === "object") return m;
+      return String(v).replace(/%\{/g, "%&#123;"); });
+  }
+  function split(body) {   /* items: lines at <br>, then ", " outside parentheses, tags and tokens */
+    return body.split(/<br\s*\/?>/i).map(function (line) {
+      var out = [], d = 0, tag = 0, tok = 0, cur = "";
+      for (var k = 0; k < line.length; k++) { var c = line[k];
+        if (c === "%" && line[k + 1] === "{") tok++; else if (c === "}" && tok) tok--;
+        else if (c === "(") d++; else if (c === ")" && d) d--;
+        else if (c === "<") { var close = line[k + 1] === "/", nm = /^<\/?(\w+)/.exec(line.slice(k)); if (nm && /^(b|i|em|strong|span|sub|sup|a)$/i.test(nm[1])) tag += close ? -1 : 1; if (tag < 0) tag = 0; }
+        if (c === "," && line[k + 1] === " " && !d && !tag && !tok) { out.push(cur); cur = ""; k++; continue; }
+        cur += c; }
+      out.push(cur); return out; });
+  }
+  function tip(t, i) {   /* the tooltip of point i as [lines of items, extra or null], or null when it is not ours to read */
+    var s;
+    if (t.hovertemplate != null && t.hovertemplate !== "") s = get(t.hovertemplate, i);
+    else if (t.hoverinfo === "text") { s = get(t.hovertext, i); if (s == null) s = get(t.text, i); if (s == null) return null; s = String(s).replace(/%\{/g, "%&#123;") + "<extra></extra>"; }
+    else return null;
+    if (s == null) return null;
+    s = resolve(t, i, s);
+    var ex = null, m = /<extra>([\s\S]*?)<\/extra>/i.exec(s);
+    if (m) { ex = m[1]; s = s.slice(0, m.index) + s.slice(m.index + m[0].length); }
+    return [split(s), ex];
+  }
+  function remember(t) {
+    if (!ORIG) return;
+    var o = ORIG.get(t), w = MINE.get(t);
+    if (!o || !w || w.ht !== t.hovertemplate) { o = { ht: t.hovertemplate }; ORIG.set(t, o); }
+    else t.hovertemplate = o.ht;
+  }
+  function pass(data) {   /* returns the new hovertemplates per trace index ({} when nothing is cut) */
+    var T = [], total = 0, count = {}, exs = {}, nex = 0, out = {};
+    (data || []).forEach(function (t, ti) { if (!t || typeof t !== "object") return; remember(t); if (!drawn(t)) return;
+      var n = npts(t) || 1, P = [];
+      for (var i = 0; i < n; i++) { var q = tip(t, i); if (!q) { P = null; break; } P.push(q); }
+      if (!P) return;
+      T.push([ti, t, P]);
+      P.forEach(function (q) { total++; var seen = {};
+        q[0].forEach(function (line) { line.forEach(function (it) { var k = it.trim(); if (k && !seen[k]) { seen[k] = 1; count[k] = (count[k] || 0) + 1; } }); });
+        if (q[1]) { exs[q[1]] = 1; nex++; } }); });
+    if (total < 2) return out;
+    var exConst = nex === total && Object.keys(exs).length === 1;
+    function cut(it) { var k = it.trim(); return k && count[k] === total && !/%\{/.test(k) && !/:\s*(<\/\w+>\s*)*$/.test(k); }   /* a heading ending in ":" names the value after it: kept */
+    T.forEach(function (r) { var ti = r[0], t = r[1], P = r[2], any = false;
+      var H = P.map(function (q) {
+        var lines = q[0].map(function (line) { var keep = line.filter(function (it) { if (cut(it)) { any = true; return false; } return true; }); return keep.join(", "); })
+                        .filter(function (l, j, a) { return l.trim() !== "" || (a.length === 1); });
+        if (!lines.length || !lines.join("").trim()) lines = [q[0][0].join(", ")];
+        var ex = q[1] == null ? "" : "<extra>" + (exConst ? "" : q[1]) + "</extra>";
+        if (q[1] != null && exConst && q[1] !== "") any = true;
+        return lines.join("<br>") + (q[1] == null ? "" : ex); });
+      if (!any) return;
+      out[ti] = H.every(function (h) { return h === H[0]; }) ? H[0] : H; });
+    return out;
+  }
+  function applyTo(data) {
+    var o = pass(data);
+    Object.keys(o).forEach(function (ti) { var t = data[ti]; t.hovertemplate = o[ti]; if (MINE) MINE.set(t, { ht: t.hovertemplate }); });
+  }
+  function hook(gd, P) {
+    if (!gd || gd.__figTipsOn || typeof gd.on !== "function") return; gd.__figTipsOn = true;
+    gd.on("plotly_restyle", function (ev) { if (busy) return; var e = ev && ev[0]; if (!e || !("visible" in e)) return;
+      busy = true; try { var d = gd.data || [], before = d.map(function (t) { return t.hovertemplate; }); applyTo(d);
+        var idx = [], ht = []; d.forEach(function (t, i) { if (t.hovertemplate !== before[i]) { idx.push(i); ht.push(t.hovertemplate); } });
+        if (idx.length) P.__figOrig.restyle(gd, { hovertemplate: ht }, idx); } catch (err) {} busy = false; });
+  }
+  function wrap(P) {
+    if (!P || P.__figOrig) return P;
+    var orig = { newPlot: P.newPlot, react: P.react, restyle: P.restyle }; P.__figOrig = orig;
+    ["newPlot", "react"].forEach(function (k) { if (typeof orig[k] !== "function") return;
+      P[k] = function (gd, data, layout, config) {
+        var node = typeof gd === "string" ? document.getElementById(gd) : gd;
+        var d = data && !Array.isArray(data) && data.data ? data.data : data;
+        try { if (Array.isArray(d)) applyTo(d); } catch (err) {}
+        var r = orig[k].apply(P, arguments);
+        try { hook(node, P); } catch (err) {}
+        return r; }; });
+    return P;
+  }
+  if (window.Plotly) wrap(window.Plotly);
+  else { var store; try { Object.defineProperty(window, "Plotly", { configurable: true, enumerable: true, get: function () { return store; }, set: function (v) { store = wrap(v); } }); } catch (err) {} }
+  window.__figTipsPass = pass;
+})();
+</script>
+<title>Memory price index</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* Layout: a dashboard column. The title, three short lines, the start-date picker, the chart, then the caveats. */
+:root {
+  --bg: #f7f7f4; --surface: #ffffff; --ink: #1d2228; --muted: #5d6670; --grid: #e2e4e0; --rule: #c9ccc6; --chip: #eceee9;
+  --focus: #1f6fd1; --co-hynix: #c2255c; --co-micron: #2a6fdb;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31;
+  --focus: #5b9cf0; --co-hynix: #f06595; --co-micron: #5b9cf0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #1c2025; --ink: #e8eaec; --muted: #9aa3ad; --grid: #2b3037; --rule: #3a4048; --chip: #262b31;
+  --focus: #5b9cf0; --co-hynix: #f06595; --co-micron: #5b9cf0; color-scheme: dark }
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 32px; }
+main { max-width: none; margin: 0 auto; display: grid; gap: 12px; }
+[hidden] { display: none !important; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 3.4vw, 30px); line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 20px; margin: 14px 0 0; }
+h3 { font-family: var(--font-display); font-weight: 600; font-size: 16.5px; margin: 10px 0 0; }
+p { margin: 0; max-width: 78ch; color: var(--muted); }
+p.lead { color: var(--ink); }
+p.lead b { font-weight: 600; }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.pick label { font-weight: 600; font-size: 14px; }
+select { font: 600 14px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 10px; min-height: 34px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.chips button, .tool button { font: 400 12.5px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule);
+  border-radius: 999px; padding: 4px 11px; cursor: pointer; }
+.chips button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+select:focus-visible, .chips button:focus-visible, .tool button:focus-visible, #ovclose:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#micron-note { font-size: 13.5px; }
+.readout { display: grid; gap: 2px; font-size: 13.5px; }
+.readout p { color: var(--ink); }
+.readout b { font-weight: 600; }
+#chartbox { position: relative; width: 100%; aspect-ratio: 2.1 / 1; min-height: 240px; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+#chart { position: absolute; inset: 0; min-width: 0; }
+@media (max-width: 560px) { #chartbox { aspect-ratio: 1 / 1.25; } }
+.tool { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tool button { font-weight: 600; padding: 6px 14px; font-size: 13px; }
+#copymsg { font-size: 13px; color: var(--muted); }
+#ov { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.72); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+#ov.show { display: flex; }
+#ov img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 6px; background: var(--surface); object-fit: contain; }
+#ov p { color: #fff; text-align: center; max-width: none; }
+#ov button { font: 600 14px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid var(--rule); border-radius: 999px; padding: 8px 20px; cursor: pointer; }
+ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 80ch; color: var(--muted); }
+ul b, p b { color: var(--ink); font-weight: 600; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13.5px; width: 100%; max-width: 760px; background: var(--surface); border: 1px solid var(--rule); }
+th, td { padding: 5px 10px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
+td.num { font-family: var(--font-data); font-size: 13px; white-space: nowrap; }
+tr.grp td { background: var(--chip); font-weight: 600; color: var(--ink); }
+footer { font-size: 12.5px; color: var(--muted); max-width: 90ch; }
+code { font-family: var(--font-data); font-size: 12px; }
+</style>
+
+<main>
+  <h1>How deep were memory price busts, and how far have prices risen since?</h1>
+  <p class="lead"><b>The question:</b> how deep were the busts in the price of memory (DRAM, the working memory chip), and how far have prices climbed since the last one?</p>
+  <p class="lead"><b>Scope (corrected October 25th, 2026):</b> each company's DRAM average price covers all its DRAM, high-bandwidth memory included, not ordinary memory alone. As high-bandwidth memory, sold at several times the price per gigabyte, grows in the mix, the average rises even when no single product's price changes; part of the 2025 to 2026 climb is that mix.</p>
+  <p class="lead"><b>Why this page exists:</b> SK hynix's profit swings with the price it gets per gigabyte, so the size of past price falls feeds the valuation.</p>
+  <p class="lead"><b>What it decides:</b> nothing by itself. It sizes the bad case.</p>
+
+  <div class="pick">
+    <label for="start">Start date</label>
+    <select id="start" aria-describedby="micron-note"></select>
+    <div class="chips" id="quick" role="group" aria-label="Quick picks"></div>
+  </div>
+  <p id="micron-note"></p>
+  <div class="readout" id="readout"></div>
+
+  <div id="chartbox">
+    <div id="chart" role="img" aria-label="Line chart of the DRAM price per gigabyte of SK hynix and Micron, as a percent of the chosen start date"></div>
+  </div>
+  <div class="tool">
+    <button id="copy" type="button">Copy chart as PNG</button><span id="copymsg" role="status" aria-live="polite"></span>
+  </div>
+  <div id="ov" role="dialog" aria-modal="true" aria-label="Chart picture">
+    <img id="ovimg" alt="The chart as a picture">
+    <p id="ovline">Press and hold the picture to copy or save it</p>
+    <button id="ovclose" type="button">Close</button>
+  </div>
+
+  <h2>Caveats</h2>
+  <p>The index is only as sure as its weakest link. Read these before leaning on a number.</p>
+
+  <h3>How to read the lines</h3>
+  <p>Each line starts at 100% on the start date and is then multiplied by every reported price change. A 10% rise multiplies by 1.10, a 20% fall by 0.80. So 50% means the price per gigabyte is half what it was at the start, and 200% means double. The index holds no price in dollars and nothing outside the reported percentages to check it against. Because changes multiply, a bust of -50% followed by a rise of +100% only gets back to the start.</p>
+
+  <h3>Exact percentages, and buckets</h3>
+  <ul>
+    <li><b>Exact (whole-number percentages):</b> SK hynix 2015Q1 to 2020Q4, 24 quarters, from its own results releases. Micron fiscal 2015 to 2021 and fiscal 2026, 8 years, from tables in its annual report (the 10-K). Even these are rounded to a whole percent by the company.</li>
+    <li><b>Buckets (words, not numbers):</b> SK hynix 2023Q1 to 2026Q1, 13 quarters, from a table in its July 2026 share-offering prospectus (US dollars, against the previous quarter), and Micron fiscal 2023 to 2025, 3 years, from the text of its 10-K. A bucket is a range ("mid-teen"), turned into one number by the midpoint rule below.</li>
+    <li><b>Estimates:</b> SK hynix 2021Q1 to 2022Q4 (8 quarters) and 2026Q2, and Micron fiscal 2022. They are drawn dashed and with hollow dots. Where each comes from is listed below.</li>
+  </ul>
+
+  <h3>The midpoint rule for verbal buckets</h3>
+  <p>When a company says "mid-teen" instead of a number, the page takes the middle of that range. The same words always get the same number: low-single 2, mid-single 5, high-single 8; low-teen 12, mid-teen 15, high-teen 18. A bucket can be a few points off, and because changes multiply, such errors pile up: a level far from the start is less sure than any one step. These are all the wordings used:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Wording in the source</th><th>Taken as</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr class="grp"><td colspan="3">SK hynix, prospectus table (disclosed buckets)</td></tr>
+      <tr><td>"High-teen% Decrease"</td><td class="num">-18%</td><td>2023Q1</td></tr>
+      <tr><td>"High-single% Increase"</td><td class="num">+8%</td><td>2023Q2</td></tr>
+      <tr><td>"Around 10% Increase"</td><td class="num">+10%</td><td>2023Q3, 2024Q4</td></tr>
+      <tr><td>"High-teen% Increase"</td><td class="num">+18%</td><td>2023Q4</td></tr>
+      <tr><td>"Over 20% Increase"</td><td class="num">+20%</td><td>2024Q1 (a floor, not a middle: the true rise was at least 20%, so this probably understates it)</td></tr>
+      <tr><td>"Mid-teen% Increase"</td><td class="num">+15%</td><td>2024Q2, 2024Q3</td></tr>
+      <tr><td>"Flat"</td><td class="num">0%</td><td>2025Q1</td></tr>
+      <tr><td>"Low-single% Increase"</td><td class="num">+2%</td><td>2025Q2</td></tr>
+      <tr><td>"Mid-single% Increase"</td><td class="num">+5%</td><td>2025Q3</td></tr>
+      <tr><td>"Mid-20% Increase"</td><td class="num">+25%</td><td>2025Q4</td></tr>
+      <tr><td>"Mid-60% Increase"</td><td class="num">+65%</td><td>2026Q1</td></tr>
+      <tr class="grp"><td colspan="3">Micron, annual report text (disclosed buckets)</td></tr>
+      <tr><td>"a high-40s percent range decline"</td><td class="num">-47%</td><td>fiscal 2023</td></tr>
+      <tr><td>"a low-teen percentage range increase"</td><td class="num">+12%</td><td>fiscal 2024</td></tr>
+      <tr><td>"a low-40% range increase"</td><td class="num">+42%</td><td>fiscal 2025</td></tr>
+      <tr class="grp"><td colspan="3">SK hynix, summaries of earnings calls (these rows are estimates)</td></tr>
+      <tr><td>"ASP in high single percentage" (increase)</td><td class="num">+8%</td><td>2021Q3</td></tr>
+      <tr><td>"declined mid-single-digits %"</td><td class="num">-5%</td><td>2021Q4</td></tr>
+      <tr><td>"dropping low-to-mid single digits"</td><td class="num">-4%</td><td>2022Q1 (halfway between low 2 and mid 5, rounded)</td></tr>
+      <tr><td>"declined low single digits"</td><td class="num">-2%</td><td>2022Q2</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Estimates, and where each comes from</h3>
+  <ul>
+    <li><b>2021Q1, +4%:</b> Korean trade press quoting SK hynix. The company's English release gave only the volume figure; the company document was not found.</li>
+    <li><b>2021Q2, +20%:</b> borrowed from Micron, see the next heading.</li>
+    <li><b>2021Q3, +8%, and 2021Q4, -5%:</b> summaries of the earnings calls (a storage news site and a Motley Fool forum post). The company document was not found.</li>
+    <li><b>2022Q1, -4%, 2022Q2, -2%, and 2022Q3, -20%:</b> a Motley Fool forum summary of each call; for 2022Q3 the wording is "roughly 20%". The company's release for 2022Q2 and 2022Q3 says only that prices fell.</li>
+    <li><b>2022Q4, -35%:</b> one analyst's estimate (Chris Mellor, on Substack). No company figure, and no second source checked.</li>
+    <li><b>2026Q2, +30%:</b> call coverage, see below.</li>
+    <li><b>Micron fiscal 2022, +1%:</b> worked out, not reported. The 10-K says DRAM sales rose 12% on bit shipments (gigabytes sold) up "slightly over 10%". So the price moved by 1.12 / 1.10 = 1.018, about +1% (range 0 to +2%).</li>
+  </ul>
+  <p><b>Why it matters:</b> the 2022Q3 and 2022Q4 steps together multiply the SK hynix index by 0.80 x 0.65 = 0.52, and both are estimates. They carry the line most of the way to its 2023 low (2023Q1, whose own step is a bucket, -18%).</p>
+
+  <h3>2021Q2 is borrowed from Micron</h3>
+  <p>SK hynix's own 2021Q2 price change was not found anywhere. The +20% is Micron's, for its fiscal third quarter (March to May 2021, "approximate 20% increase"). It is used as a stand-in because TrendForce, a market-research firm, wrote that Micron raised its quotes "by a similar magnitude compared to its Korean competitors in 2Q21". It is a proxy, not an SK hynix figure. It stays in the chain, dashed, because a gap would break the chain.</p>
+
+  <h3>2026Q2 comes from "call coverage"</h3>
+  <p>The +30% for 2026Q2 is from a news site's write-up of what SK hynix managers said on the earnings call of July 29th, 2026 ("rose by approximately 30%"). That is a report of what was said, not a company document: the company's own filing for the quarter (a Form 6-K) gives revenue only. The last quarter disclosed in a company document is 2026Q1. On the scale where 2014Q4 = 100, 123.3 x 1.30 = 160.3 for 2026Q2. For a number you can defend, use 2026Q1.</p>
+
+  <h3>Micron is a yearly average</h3>
+  <p>Micron's annual report gives the change in the average price over its fiscal year, which ends around early September (fiscal 2026 ended September 3rd, 2026). Each dot is plotted at the middle of its year. Micron does state quarterly changes for most quarters, but never for a fourth quarter, so a quarterly Micron chain cannot be built. An average over twelve months blurs the turn, so Micron's busts look shallower and later. Example, 2018 to 2019: SK hynix fell from 112.4 (2018Q3) to 43.4 (2019Q4), 0.89 x 0.73 x 0.76 x 0.84 x 0.93 = 0.386, which is -61%. Micron fell from 94.3 (fiscal 2018) to 43.6 (fiscal 2020), 0.70 x 0.66 = 0.462, which is -54%, and its low shows as a whole year, not as the quarter where prices bottomed.</p>
+  <p>For the same reason the Micron line cannot start on every date: it re-bases at its last yearly point on or before the start you pick (its first point if none is that early), which can be up to a year before the start.</p>
+
+  <h3>Currency basis</h3>
+  <p>The currency basis of the 2015 to 2022 percentages is not stated in the SK hynix releases (from 2023, the prospectus table is in US dollars). A price change measured in Korean won and one measured in US dollars can differ when the won moves against the dollar, so the SK hynix line may mix two bases.</p>
+
+  <h3>A cross-check, and where it fails</h3>
+  <p>Lining up SK hynix's quarters with each Micron fiscal year (SK hynix's fourth quarter of the year before, through its third quarter) and comparing with Micron's disclosed yearly change: eight of ten years agree within 6 points. Two do not: 2017 (+31% against +19%) and 2024 (+61% against +12%). The 2024 gap is large and the cause is not established: it may be bucket rounding, the estimated 2022Q4 step feeding the 2023 base, or a real difference in what each company sells (Micron's high-bandwidth memory timing). Treat the depth of the 2022 to 2023 fall as uncertain.</p>
+
+  <footer>Data: <code>research/memory-price-index.csv</code> (every row with its verbatim wording and source link); notes: <code>research/memory-price-index.md</code>, October 23rd, 2026. The index chains reported percentage changes in the DRAM average selling price per gigabyte. SK hynix is quarterly (dots at quarter end), Micron is yearly (dots at the middle of the fiscal year).</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+// Each row: p period, e period end, c change in percent against the previous period (null at the base), i index (base = 100), l label, w verbatim wording.
+const DATA = {"sk":[{"p":"2014Q4","e":"2014-12-31","c":null,"i":100.0,"l":"base","w":"Index start = 100 (end of 2014Q4, before the first change)"},{"p":"2015Q1","e":"2015-03-31","c":-4.0,"i":96.0,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments and the average selling price decreased 5% and 4% respectively."},{"p":"2015Q2","e":"2015-06-30","c":-8.0,"i":88.32,"l":"disclosed","w":"Over the previous quarter, DRAM and NAND Flash bit shipments increased 4% and 8% but the average selling price slipped 8% and 6% respectively."},{"p":"2015Q3","e":"2015-09-30","c":-11.0,"i":78.6,"l":"disclosed","w":"Over the previous quarter, DRAM and NAND Flash bit shipments increased 11% and 15% but the average selling price slipped 11% and 15% respectively."},{"p":"2015Q4","e":"2015-12-31","c":-10.0,"i":70.74,"l":"disclosed","w":"Quarterly, both DRAM bit shipments and the average selling price declined by 1% and 10% each."},{"p":"2016Q1","e":"2016-03-31","c":-14.0,"i":60.84,"l":"disclosed","w":"Quarter over quarter, DRAM bit shipments and the average selling price declined by 3% and 14% respectively"},{"p":"2016Q2","e":"2016-06-30","c":-11.0,"i":54.15,"l":"disclosed","w":"Quarter over quarter, DRAM bit shipments increased by 18% ... but the average selling price declined by 11%."},{"p":"2016Q3","e":"2016-09-30","c":0.0,"i":54.15,"l":"disclosed","w":"Quarter over quarter, DRAM bit shipments grew by 8% ... The average selling price stayed flat."},{"p":"2016Q4","e":"2016-12-31","c":14.0,"i":61.73,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments grew by 13% and the average selling price increased by 14%."},{"p":"2017Q1","e":"2017-03-31","c":24.0,"i":76.54,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments decreased by 5% but the average selling price increased by 24%."},{"p":"2017Q2","e":"2017-06-30","c":11.0,"i":84.96,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments increased 3% and the average selling price rose 11%."},{"p":"2017Q3","e":"2017-09-30","c":6.0,"i":90.06,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments increased by 17% and the average selling price by 6%"},{"p":"2017Q4","e":"2017-12-31","c":9.0,"i":98.17,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments grew by 3% and the average selling price by 9%."},{"p":"2018Q1","e":"2018-03-31","c":9.0,"i":107.0,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments decreased by 5% ... However, the average selling price rose by 9% through evenly increased price for all DRAM product categories."},{"p":"2018Q2","e":"2018-06-30","c":4.0,"i":111.28,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments increased by 16% ... The average selling price rose by 4% through evenly increased price for all DRAM product categories."},{"p":"2018Q3","e":"2018-09-30","c":1.0,"i":112.39,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments increased by 5% ... The average selling price rose by 1%."},{"p":"2018Q4","e":"2018-12-31","c":-11.0,"i":100.03,"l":"disclosed","w":"Quarter-over-quarter, DRAM bit shipments declined by 2% and the average selling price by 11%."},{"p":"2019Q1","e":"2019-03-31","c":-27.0,"i":73.02,"l":"disclosed","w":"DRAM bit shipments decreased by 8% QoQ. The average selling price dropped by 27%."},{"p":"2019Q2","e":"2019-06-30","c":-24.0,"i":55.5,"l":"disclosed","w":"DRAM bit shipments increased by 13% QoQ ... However, DRAM prices remained weak and the average selling price dropped by 24%."},{"p":"2019Q3","e":"2019-09-30","c":-16.0,"i":46.62,"l":"disclosed","w":"DRAM prices remained weak during the quarter, leading to a 16% drop in the average selling price"},{"p":"2019Q4","e":"2019-12-31","c":-7.0,"i":43.35,"l":"disclosed","w":"DRAM bit shipments increased by 8% QoQ, and the average selling price dropped by 7%."},{"p":"2020Q1","e":"2020-03-31","c":3.0,"i":44.65,"l":"disclosed","w":"the Company’s DRAM bit shipments declined only by 4% QoQ and DRAM average selling price increased by 3% QoQ."},{"p":"2020Q2","e":"2020-06-30","c":15.0,"i":51.35,"l":"disclosed","w":"both DRAM bit shipment and average selling price increased by 2% and 15% QoQ respectively."},{"p":"2020Q3","e":"2020-09-30","c":-7.0,"i":47.76,"l":"disclosed","w":"due to the unfavorable price of server DRAM and other certain DRAM products, the average selling price decreased by 7% QoQ."},{"p":"2020Q4","e":"2020-12-31","c":-7.0,"i":44.42,"l":"disclosed","w":"DRAM bit shipment increased by 11% QoQ, but average selling price decreased by 7% QoQ."},{"p":"2021Q1","e":"2021-03-31","c":4.0,"i":46.19,"l":"estimate","w":"Korean trade press on the 1Q21 results: ASP (D-RAM) up 4% quarter on quarter, NAND down 7% (\"D램이 4% 상승하고 낸드가 7% 감소\"); the company English release gives only DRAM bits +4%. Trade press quoting the company, page read, company document not found."},{"p":"2021Q2","e":"2021-06-30","c":20.0,"i":55.43,"l":"estimate","w":"NOT FOUND for SK hynix. Proxy: Micron fiscal Q3 2021 (March-May 2021) DRAM ASP \"approximate 20% increase\"; TrendForce (Aug 23rd 2021) says Micron raised DRAM quotes \"by a similar magnitude compared to its Korean competitors in 2Q21\". Proxy, not an SK hynix figure."},{"p":"2021Q3","e":"2021-09-30","c":8.0,"i":59.86,"l":"estimate","w":"Call summary: DRAM \"ASP in high single percentage\" (increase) (StorageNewsletter, 3Q21); Fool forum: DRAM prices \"rose high-single-digits last quarter\". High-single = 8. Company document not found."},{"p":"2021Q4","e":"2021-12-31","c":-5.0,"i":56.87,"l":"estimate","w":"Fool forum summary of the call: \"DRAM ASPs in the quarter declined mid-single-digits %\". Mid-single = 5. Company document not found."},{"p":"2022Q1","e":"2022-03-31","c":-4.0,"i":54.6,"l":"estimate","w":"Fool forum summary of the call: DRAM ASPs \"dropping low-to-mid single digits in Q1\". Stored as -4 (midpoint of low 2 and mid 5, rounded). Company document not found."},{"p":"2022Q2","e":"2022-06-30","c":-2.0,"i":53.5,"l":"estimate","w":"Fool forum summary of the call: \"DRAM ASPs in Q2 declined low single digits\". Low-single = 2. Company English release: \"DRAM product prices fell during the second quarter\" (no figure)."},{"p":"2022Q3","e":"2022-09-30","c":-20.0,"i":42.8,"l":"estimate","w":"Fool forum summary (via search summary): DRAM ASP down roughly 20%. Company release: \"revenues fell QoQ as both sales volume and price decreased\" (no figure). Value is approximate."},{"p":"2022Q4","e":"2022-12-31","c":-35.0,"i":27.82,"l":"estimate","w":"Analyst estimate (Chris Mellor, via search summary): DRAM ASP about -35%. No company figure, no forum figure checked. Approximate."},{"p":"2023Q1","e":"2023-03-31","c":-18.0,"i":22.81,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"High-teen% Decrease\". Numeric = midpoint rule."},{"p":"2023Q2","e":"2023-06-30","c":8.0,"i":24.64,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"High-single% Increase\". Numeric = midpoint rule."},{"p":"2023Q3","e":"2023-09-30","c":10.0,"i":27.1,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Around 10% Increase\". Numeric = midpoint rule."},{"p":"2023Q4","e":"2023-12-31","c":18.0,"i":31.98,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"High-teen% Increase\". Numeric = midpoint rule."},{"p":"2024Q1","e":"2024-03-31","c":20.0,"i":38.38,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Over 20% Increase\". Numeric = midpoint rule."},{"p":"2024Q2","e":"2024-06-30","c":15.0,"i":44.14,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Mid-teen% Increase\". Numeric = midpoint rule."},{"p":"2024Q3","e":"2024-09-30","c":15.0,"i":50.76,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Mid-teen% Increase\". Numeric = midpoint rule."},{"p":"2024Q4","e":"2024-12-31","c":10.0,"i":55.83,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Around 10% Increase\". Numeric = midpoint rule."},{"p":"2025Q1","e":"2025-03-31","c":0.0,"i":55.83,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Flat\". Numeric = midpoint rule."},{"p":"2025Q2","e":"2025-06-30","c":2.0,"i":56.95,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Low-single% Increase\". Numeric = midpoint rule."},{"p":"2025Q3","e":"2025-09-30","c":5.0,"i":59.8,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Mid-single% Increase\". Numeric = midpoint rule."},{"p":"2025Q4","e":"2025-12-31","c":25.0,"i":74.74,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Mid-20% Increase\". Numeric = midpoint rule."},{"p":"2026Q1","e":"2026-03-31","c":65.0,"i":123.33,"l":"disclosed (bucket)","w":"Form 424B4 table \"DRAM Average Selling Price\" (US dollars, vs preceding quarter): \"Mid-60% Increase\". Numeric = midpoint rule."},{"p":"2026Q2","e":"2026-06-30","c":30.0,"i":160.33,"l":"estimate","w":"Earnings-call coverage: DRAM blended ASP \"about 30%\" up (\"rose by approximately 30%\"); company 6-K gives revenue only."}],"mu":[{"p":"FY2014","e":"2014-08-28","c":null,"i":100.0,"l":"base","w":"Index start = 100 (fiscal 2014 average level)"},{"p":"FY2015","e":"2015-09-03","c":-11.0,"i":89.0,"l":"disclosed","w":"10-K risk factor table, DRAM \"(percentage change in average selling prices) 2015 from 2014: (11)%\""},{"p":"FY2016","e":"2016-09-01","c":-35.0,"i":57.85,"l":"disclosed","w":"10-K table: \"2016 from 2015 (35)%\""},{"p":"FY2017","e":"2017-08-31","c":19.0,"i":68.84,"l":"disclosed","w":"10-K table: \"2017 from 2016 19%\" (text: increase in average selling prices of approximately 20%)"},{"p":"FY2018","e":"2018-08-30","c":37.0,"i":94.31,"l":"disclosed","w":"10-K table: \"2018 from 2017 37%\" (text: approximately 35%)"},{"p":"FY2019","e":"2019-08-29","c":-30.0,"i":66.02,"l":"disclosed","w":"10-K table: \"2019 from 2018 (30)%\"; text: \"declines in average selling prices of approximately 30%\""},{"p":"FY2020","e":"2020-09-03","c":-34.0,"i":43.57,"l":"disclosed","w":"10-K table: \"2020 from 2019 (34)%\"; text: \"average selling prices declined in the mid-30% range\""},{"p":"FY2021","e":"2021-09-02","c":8.0,"i":47.06,"l":"disclosed","w":"10-K table: \"2021 from 2020 8%\"; text: \"a high single-digit percent increase in average selling prices\""},{"p":"FY2022","e":"2022-09-01","c":1.0,"i":47.53,"l":"estimate (derived)","w":"10-K gives no ASP figure: \"Sales of DRAM products increased 12% primarily due to increases in bit shipments of slightly over 10%\". ASP = 1.12 / 1.10 - 1 = +1% (range 0 to +2%)."},{"p":"FY2023","e":"2023-08-31","c":-47.0,"i":25.19,"l":"disclosed (bucket)","w":"10-K: \"a high-40s percent range decline in average selling prices\" (high-40s = -47)"},{"p":"FY2024","e":"2024-08-29","c":12.0,"i":28.21,"l":"disclosed (bucket)","w":"10-K: \"a low-teen percentage range increase in average selling prices\" (low-teen = 12)"},{"p":"FY2025","e":"2025-08-28","c":42.0,"i":40.06,"l":"disclosed (bucket)","w":"10-K: \"a low-40% range increase in average selling prices\" (low-40 = 42)"},{"p":"FY2026","e":"2026-09-03","c":180.0,"i":112.18,"l":"disclosed","w":"10-K: \"an approximate 180% increase in average selling prices\""}]};
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+function ord(d) { return d % 100 >= 11 && d % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" })[d % 10] || "th"; }
+function dateText(iso) { const [y, m, d] = iso.split("-").map(Number); return `${MONTHS[m - 1]} ${d}${ord(d)}, ${y}`; }
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function sgn(v, dec) { const r = Math.round(v * Math.pow(10, dec)) / Math.pow(10, dec); return (r > 0 ? "+" : "") + r.toFixed(dec) + "%"; }
+const isEst = r => r.l.startsWith("estimate");
+// Micron is a fiscal-year average: its dot sits at the middle of the year, as in the PNG chart (research/charts/scripts/memory_price_index.py).
+function minusDays(iso, n) { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); }
+for (const r of DATA.mu) r.d = minusDays(r.e, 182);
+for (const r of DATA.sk) r.d = r.e;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let startIdx = 0;
+
+// ---- The two re-based series for the chosen start ----
+// SK hynix re-bases exactly at the chosen quarter. Micron re-bases at its last yearly dot that falls on or before the start
+// (the first dot when none does), so a fall that begins just after the start is not hidden.
+function build(s) {
+  const sk = DATA.sk, base = sk[s].i, startDate = sk[s].d;
+  const skPts = sk.slice(s).map(r => ({ co: "SK hynix", r, x: r.d, y: r.i / base * 100, kind: "sk" }));
+  let m0 = -1;
+  DATA.mu.forEach((r, i) => { if (r.d <= startDate) m0 = i; });
+  if (m0 < 0) m0 = 0;
+  const muPts = m0 < 0 ? [] : DATA.mu.slice(m0).map(r => ({ co: "Micron", r, x: r.d, y: r.i / DATA.mu[m0].i * 100, kind: "mu" }));
+  return { skPts, muPts, startDate, m0 };
+}
+const periodName = p => p.kind === "sk" ? p.r.p : "fiscal " + p.r.p.slice(2);
+
+// ---- Text under the selector ----
+function micronNote(b) {
+  const p = b.muPts[0], months = Math.round((new Date(b.startDate) - new Date(p.x)) / (30.44 * 864e5));
+  if (months < 0) return `Micron reports once a year, so it starts at 100% at its first yearly point, ${periodName(p)}, plotted at mid-year (${dateText(p.x)}), which is after your start date.`;
+  const gap = months < 1 ? "within a month of the start" : `${months} month${months === 1 ? "" : "s"} before the start`;
+  return `Micron reports once a year, so it starts at 100% at its last yearly point on or before the start: ${periodName(p)}, plotted at mid-year (${dateText(p.x)}), ${gap}. If none is that early, its first point is used.`;
+}
+const pct1 = v => v.toFixed(1) + "%";
+function readout(b) {
+  const out = [];
+  for (const [pts, cv] of [[b.skPts, "--co-hynix"], [b.muPts, "--co-micron"]]) {
+    if (!pts.length) continue;
+    let lo = pts[0];
+    for (const p of pts) if (p.y < lo.y) lo = p;
+    const last = pts[pts.length - 1];
+    let t = `<b style="color:var(${cv})">${pts[0].co}</b>: lowest ${pct1(lo.y)} (${periodName(lo)}); latest ${pct1(last.y)} (${periodName(last)}${isEst(last.r) ? ", an estimate" : ""})`;
+    if (lo !== last) t += `, ${(last.y / lo.y).toFixed(1)} times the lowest`;
+    out.push(`<p>${t}.</p>`);
+  }
+  return out.join("");
+}
+
+// ---- Chart pieces ----
+function wrapWords(t, n) {
+  const words = t.split(/\s+/), lines = []; let cur = "";
+  for (const w of words) { if (cur && (cur + " " + w).length > n) { lines.push(cur); cur = w; } else cur = cur ? cur + " " + w : w; }
+  if (cur) lines.push(cur);
+  return lines.join("<br>");
+}
+function hoverText(p, first, wrapN) {
+  const r = p.r, per = p.kind === "sk" ? `${r.p} (quarter ending ${dateText(r.e)})` : `fiscal ${r.p.slice(2)} (average of the year ending ${dateText(r.e)})`;
+  const own = r.c === null ? "none (the series starts here)"
+    : sgn(r.c, 0) + (p.kind === "sk" ? " on the previous quarter" : " on the previous year's average") + (first ? " (before this start)" : "");
+  return `<b>${p.co}</b>, ${per}<br>Index: ${pct1(p.y)} of start<br>Change from start: ${sgn(p.y - 100, 1)}<br>This period's own change: ${own}<br>Label: ${esc(r.l)}<br><i>${wrapWords(esc(r.w), wrapN)}</i>`;
+}
+// Solid runs for disclosed steps, dashed runs for steps that end in an estimate; null separates runs.
+function runs(pts) {
+  const out = { solid: { x: [], y: [] }, dashed: { x: [], y: [] } };
+  let i = 1;
+  while (i < pts.length) {
+    const est = isEst(pts[i].r); let j = i;
+    while (j + 1 < pts.length && isEst(pts[j + 1].r) === est) j++;
+    const T = est ? out.dashed : out.solid;
+    for (let k = i - 1; k <= j; k++) { T.x.push(pts[k].x); T.y.push(pts[k].y); }
+    T.x.push(null); T.y.push(null);
+    i = j + 1;
+  }
+  return out;
+}
+// Ticks and range for the shared log axis. Percent of start: 100 is the start.
+const TICKS_MAIN = [5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400];
+const TICKS_FINE = [10, 15, 20, 25, 35, 50, 70, 100, 140, 200, 300, 400, 600, 800, 1200, 1600, 3200, 6400];
+function yScale(minY, maxY) {
+  let lo = minY * 0.85, hi = maxY * 1.15;
+  if (hi / lo < 2) { lo = Math.min(lo, 100 / 1.5); hi = Math.max(hi, 150); }
+  const within = list => list.filter(v => v >= lo && v <= hi);
+  let ticks = within(TICKS_MAIN);
+  if (ticks.length < 4) {
+    const up = TICKS_MAIN.find(v => v > hi), dn = [...TICKS_MAIN].reverse().find(v => v < lo);
+    if (up && up <= hi * 1.35) hi = up * 1.04;
+    if (dn && dn >= lo / 1.35) lo = dn / 1.04;
+    ticks = within(TICKS_MAIN);
+  }
+  if (ticks.length < 4) ticks = within(TICKS_FINE);
+  return { range: [Math.log10(lo), Math.log10(hi)], ticks };
+}
+function xTicks(spanMonths, plotW, k) {
+  for (const m of [3, 6, 12, 24, 36, 60, 120]) if (spanMonths / m * (m < 12 ? 66 : 38) * k <= plotW) return m;
+  return 120;
+}
+// Splits a title into as few balanced lines as its estimated width needs (at most four).
+function wrapTitle(t, room, fs) {
+  const n = Math.min(4, Math.max(1, Math.ceil(t.length * fs * 0.54 / room)));
+  if (n === 1) return { text: t, lines: 1 };
+  const cuts = [];
+  for (let i = 1; i < n; i++) {
+    const target = t.length * i / n; let best = -1;
+    for (let j = 0; j < t.length; j++) if (t[j] === " " && (best < 0 || Math.abs(j - target) < Math.abs(best - target))) best = j;
+    if (best >= 0 && !cuts.includes(best)) cuts.push(best);
+  }
+  cuts.sort((a, b) => a - b);
+  const parts = []; let from = 0;
+  for (const c of cuts) { parts.push(t.slice(from, c)); from = c + 1; }
+  parts.push(t.slice(from));
+  return { text: parts.join("<br>"), lines: parts.length };
+}
+// Legend layout estimate: one row at natural widths if it fits, else a grid of equal-width entries.
+function legendPlan(names, room, fs, k, forceGrid) {
+  // Plotly adds the 30 px symbol (itemwidth) to the entry width, so the entry width is the text and its gap only.
+  const ws = names.map(n => 30 + n.length * fs * 0.58 + 16 * k), maxw = Math.max(0, ...ws);
+  if (!forceGrid && ws.reduce((x, y) => x + y, 0) <= room) return { rows: 1, entry: null };
+  const cols = Math.max(1, Math.floor(room / maxw));
+  return { rows: Math.ceil(names.length / cols), entry: Math.ceil(maxw - 30) };
+}
+
+// ===== LATER OVERLAY: NOT DRAWN NOW =====================================================================
+// Planned: TrendForce contract-price changes (the price memory is actually contracted at, per period), drawn
+// as a third line so it can be set beside the company-reported lines. Nothing is drawn until OVERLAY_SERIES
+// has an entry. To add it:
+//   (1) Put the series in OVERLAY_SERIES as { name, colorVar, dash, label, points: [{ date: "YYYY-MM-DD", change: <percent change on the previous period>, wording, url }] }.
+//   (2) Chain the changes into an index (first point = 100, each point = previous x (1 + change / 100)),
+//       then re-base it to the chosen start exactly like build() does: value at the first point on or after
+//       startDate becomes 100, the rest divided by it, times 100.
+//   (3) Return a Plotly trace (or three, for solid, dashed and hover, as figure() does for the two lines)
+//       from overlayTraces(); figure() already appends whatever it returns and includes its y values when
+//       it sizes the axis (see overlayY below). Give it a legend name and a hover text that says "contract price".
+//   (4) Add a caveat for it in the Caveats section (contract prices are a different measure from the
+//       average selling price the companies report) and a line in the footer.
+const OVERLAY_SERIES = [];                                     // empty on purpose
+function overlayTraces(startDate, B, k, wrapN) { return []; }  // returns Plotly traces already re-based to the start = 100
+function overlayY(startDate) { return []; }                    // the re-based y values, so the shared axis can fit them
+// ========================================================================================================
+
+// The figure for the chosen start. k scales every size: about 1 on a phone held sideways (812 px wide box), 2.2 in the 1800 px export.
+function figure(k, W, exporting, H) {
+  H = H || W / 2.1;
+  const ink = css("--ink"), muted = css("--muted"), surface = css("--surface"), grid = css("--grid");
+  const B = { ink, muted, surface, grid, font: { family: exporting ? "Helvetica, Arial, sans-serif" : "IBM Plex Sans, system-ui, sans-serif", color: ink, size: 12 } };
+  const cSk = css("--co-hynix"), cMu = css("--co-micron");
+  const b = build(startIdx), narrow = W / k < 600;
+  const fs = { title: 15 * k, leg: 11.5 * k, tick: 11 * k, axis: 11.5 * k, hover: 12 * k };
+  const wrapN = Math.max(30, Math.min(56, Math.floor(W / k / 12)));
+  const traces = [];
+  const all = b.skPts.concat(b.muPts), ys = all.map(p => p.y).concat(overlayY(b.startDate));
+  const sc = yScale(Math.min(...ys), Math.max(...ys));
+  const xs = all.map(p => p.x).sort();
+  const x0 = minusDays(xs[0] < b.startDate ? xs[0] : b.startDate, 110), x1 = new Date(new Date(xs[xs.length - 1]).getTime() + 100 * 864e5).toISOString().slice(0, 10);
+  // the start line at 100%
+  traces.push({ type: "scatter", mode: "lines", x: [x0, x1], y: [100, 100], hoverinfo: "skip", showlegend: false, line: { color: muted, width: 1 } });
+  traces.push({ type: "scatter", mode: "markers", x: [x0], y: [100], yaxis: "y2", hoverinfo: "skip", showlegend: false, marker: { opacity: 0, size: 1 } });
+  function companyTraces(pts, color, name, symbol, size) {
+    if (!pts.length) { traces.push({ type: "scatter", mode: "lines", x: [null], y: [null], name, line: { color, width: 2.4 * Math.max(k, 0.9) }, hoverinfo: "skip" }); return; }
+    const R = runs(pts), lw = 2.4 * Math.max(k, 0.9);
+    traces.push({ type: "scatter", mode: "lines", name, legendgroup: name, x: R.solid.x.length ? R.solid.x : [null], y: R.solid.y.length ? R.solid.y : [null], line: { color, width: lw }, hoverinfo: "skip" });
+    traces.push({ type: "scatter", mode: "lines", name: name + " (estimate steps)", legendgroup: name, showlegend: false, x: R.dashed.x.length ? R.dashed.x : [null], y: R.dashed.y.length ? R.dashed.y : [null], line: { color, width: lw, dash: `${6 * Math.max(k, 0.9)}px,${4 * Math.max(k, 0.9)}px` }, hoverinfo: "skip" });
+    traces.push({ type: "scatter", mode: "markers", name, legendgroup: name, showlegend: false, x: pts.map(p => p.x), y: pts.map(p => p.y),
+      marker: { symbol, size: size * Math.max(k, 0.9), color: pts.map(p => isEst(p.r) ? surface : color), line: { color, width: 1.8 * Math.max(k, 0.9) } },
+      text: pts.map((p, i) => hoverText(p, i === 0, wrapN)), hovertemplate: "%{text}<extra></extra>",
+      hoverlabel: { bgcolor: surface, bordercolor: color, align: "left", font: { color: ink, size: fs.hover, family: B.font.family } } });
+  }
+  companyTraces(b.skPts, cSk, "SK hynix, quarterly", "circle", 5.5);
+  companyTraces(b.muPts, cMu, "Micron, yearly", "diamond", 9);
+  traces.push(...overlayTraces(b.startDate, B, k, wrapN));
+  // legend keys for the line style (empty traces, grey)
+  traces.push({ type: "scatter", mode: "lines", x: [null], y: [null], name: "solid: disclosed", line: { color: muted, width: 2.2 }, hoverinfo: "skip" });
+  traces.push({ type: "scatter", mode: "lines+markers", x: [null], y: [null], name: "dashed: estimate", line: { color: muted, width: 2.2, dash: `${6 * Math.max(k, 0.9)}px,${4 * Math.max(k, 0.9)}px` },
+    marker: { color: surface, line: { color: muted, width: 1.8 }, size: 6 }, hoverinfo: "skip" });
+
+  const startQ = DATA.sk[startIdx].p;
+  const wide = `DRAM price per gigabyte, ${startQ} = 100%: SK hynix and Micron`;
+  const wt = wide.length * fs.title * 0.54 <= W - 16 * k ? { text: wide, lines: 1 } : { text: `DRAM price per gigabyte<br>SK hynix and Micron, ${startQ} = 100%`, lines: 2 };
+  const names = traces.filter(t => t.showlegend !== false && t.name).map(t => t.name);
+  // Plotly wraps a horizontal legend at the width of the plot area, which is the figure less its margins and both axes.
+  const room = W - 125 * k;
+  const plan = legendPlan(names, room, fs.leg, k, exporting);
+  const legH = plan.rows * Math.max(fs.leg * 1.45, 19) + 4 * k;
+  const titleH = wt.lines * fs.title * 1.25 + 8 * k;
+  const bottomAxis = fs.tick * 1.5 + fs.axis * 1.5 + 8 * k;
+  const spanMonths = (new Date(x1) - new Date(x0)) / (30.44 * 864e5);
+  const dm = xTicks(spanMonths, W - 130 * k, k);
+  const axFont = { color: muted, size: fs.tick };
+  const t = (text) => ({ text, font: { color: muted, size: fs.axis }, standoff: 3 * k });
+  const layout = {
+    paper_bgcolor: surface, plot_bgcolor: surface, font: Object.assign({}, B.font, { size: fs.tick }), hovermode: "closest", autosize: true, showlegend: true,
+    title: { text: wt.text, x: 8 * k / W, xanchor: "left", xref: "container", y: 1 - (wt.lines * fs.title * 1.25 / 2 + 6 * k) / H, yanchor: "middle", yref: "container",
+      font: { size: fs.title, color: ink, family: B.font.family } },
+    margin: { l: 8 * k, r: 8 * k, t: Math.round(titleH + 10 * k), b: Math.round(bottomAxis + legH + 4 * k), pad: 0 },
+    legend: { orientation: "h", x: 0, xanchor: "left", xref: "paper", y: 0, yref: "container", yanchor: "bottom", font: { size: fs.leg, color: ink }, tracegroupgap: 0, itemwidth: 30,
+      ...(plan.entry ? { entrywidthmode: "pixels", entrywidth: plan.entry } : {}) },
+    xaxis: { type: "date", range: [x0, x1], title: t(narrow ? "Year" : "Year (SK hynix: quarter end; Micron: middle of its fiscal year)"), gridcolor: grid, tickfont: axFont,
+      tick0: "2000-01-01", dtick: "M" + dm, tickformat: dm < 12 ? "%b %Y" : "%Y", automargin: false },
+    yaxis: { type: "log", range: sc.range, tickvals: sc.ticks, ticktext: sc.ticks.map(v => v + "%"), title: t(narrow ? "% of start (log)" : "Price per gigabyte, % of start (log scale)"),
+      gridcolor: grid, zeroline: false, tickfont: axFont, automargin: true },
+    yaxis2: { type: "log", overlaying: "y", side: "right", range: sc.range, tickvals: sc.ticks, ticktext: sc.ticks.map(v => sgn(v - 100, 0)), title: t("Change from start"),
+      showgrid: false, zeroline: false, tickfont: axFont, automargin: true },
+    hoverlabel: { bgcolor: surface, bordercolor: muted, font: { color: ink, family: B.font.family } }
+  };
+  return { data: traces, layout };
+}
+
+function chartWidth() { return document.getElementById("chart").clientWidth || 812; }
+function chartHeight() { return document.getElementById("chart").clientHeight || 387; }
+function scaleFor(w) { return Math.min(1.25, Math.max(0.9, w / 812)); }
+let lastBW = 0, lastBH = 0, lastKey = "";
+function draw() {
+  const b = build(startIdx);
+  document.getElementById("micron-note").textContent = micronNote(b);
+  document.getElementById("readout").innerHTML = readout(b);
+  for (const bt of document.querySelectorAll("#quick button")) bt.setAttribute("aria-pressed", String(bt.dataset.q === DATA.sk[startIdx].p));
+  const w = chartWidth(), h = chartHeight(), f = figure(scaleFor(w), w, false, h);
+  lastBW = w; lastBH = h;
+  // Plotly keeps the room a legend once took when its rows change: start afresh then.
+  const key = f.layout.margin.b + "/" + f.data.length;
+  if (key !== lastKey) { try { Plotly.purge("chart"); } catch (e) {} }
+  lastKey = key;
+  Plotly.react("chart", f.data, f.layout, { responsive: true, displayModeBar: false });
+  Plotly.Plots.resize("chart");
+}
+
+// ---- Start-date controls ----
+const sel = document.getElementById("start");
+DATA.sk.forEach((r, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = r.p; sel.appendChild(o); });
+sel.addEventListener("change", () => { startIdx = Number(sel.value); draw(); });
+const QUICK = [["2014Q4", "2014Q4 (first)"], ["2018Q3", "2018Q3 (peak)"], ["2022Q2", "2022Q2 (before 2nd bust)"], ["2023Q1", "2023Q1 (low)"]];
+for (const [q, text] of QUICK) {
+  const bt = document.createElement("button"); bt.type = "button"; bt.dataset.q = q; bt.textContent = text; bt.setAttribute("aria-pressed", "false");
+  bt.addEventListener("click", () => { startIdx = DATA.sk.findIndex(r => r.p === q); sel.value = String(startIdx); draw(); });
+  document.getElementById("quick").appendChild(bt);
+}
+
+// ---- Copy the chart as a PNG (1800 wide, the same shape as the box now on screen); fall back to an overlay picture. ----
+const EXP_W = 1800;
+function showOverlay(url) {
+  document.getElementById("ovimg").src = url;
+  document.getElementById("ov").classList.add("show");
+  document.getElementById("ovclose").focus();
+}
+let copyTimer = 0;
+function copyNote(t) { const m = document.getElementById("copymsg"); m.textContent = t; clearTimeout(copyTimer); copyTimer = setTimeout(() => { m.textContent = ""; }, 1800); }
+// The picture is decoded from its base64 text (atob), never fetched: a sandboxed frame may forbid fetch of data: addresses.
+function dataUrlToBlob(u) {
+  const bin = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type: "image/png" });
+}
+async function copyPng() {
+  const EXP_H = Math.round(EXP_W * chartHeight() / chartWidth());
+  const f = figure(EXP_W / 812, EXP_W, true, EXP_H);
+  const urlP = Plotly.toImage({ data: f.data, layout: f.layout }, { format: "png", width: EXP_W, height: EXP_H, scale: 1 });
+  const blobP = urlP.then(dataUrlToBlob);
+  urlP.catch(() => {}); blobP.catch(() => {});
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") throw new Error("no clipboard");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blobP })]);
+    copyNote("Copied");
+  } catch (e) {
+    try { showOverlay(await urlP); } catch (e2) { copyNote("Could not make the picture: " + ((e2 && e2.message) || e2)); }
+  }
+}
+document.getElementById("copy").addEventListener("click", copyPng);
+document.getElementById("ovclose").addEventListener("click", () => document.getElementById("ov").classList.remove("show"));
+document.getElementById("ov").addEventListener("click", e => { if (e.target.id === "ov") e.currentTarget.classList.remove("show"); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.getElementById("ov").classList.remove("show"); });
+
+draw();
+// Any change of the box (window, rotation) redraws the figure to the new size.
+if (window.ResizeObserver) new ResizeObserver(() => {
+  requestAnimationFrame(() => { if (Math.abs(chartWidth() - lastBW) > 1 || Math.abs(chartHeight() - lastBH) > 1) draw(); });
+}).observe(document.getElementById("chartbox"));
+else window.addEventListener("resize", () => { if (Math.abs(chartWidth() - lastBW) > 2) draw(); });
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw); } catch (e) {}
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
